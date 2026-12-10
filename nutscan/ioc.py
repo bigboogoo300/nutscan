@@ -10,22 +10,41 @@ from .config import DATA_DIR, IOC_CACHE, IOC_URL, USER_AGENT
 
 def parse_ioc_yaml(text):
     """อ่าน ioc.yaml แบบง่าย (ไม่ต้องใช้ PyYAML) → {package: ชื่อตระกูล}"""
-    result, name, in_packages = {}, None, False
+    result = {}
+    entry = {"name": None, "pkgs": []}
+    in_packages = False
+
+    def flush():
+        for p in entry["pkgs"]:
+            result[p] = entry["name"] or "?"
+
+    def clean(v):
+        return v.split(" #", 1)[0].strip().strip("'\"")
+
     for line in text.splitlines():
-        if line.startswith("- name:"):
-            name = line.split(":", 1)[1].strip().strip("'\"")
-            in_packages = False
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        m = re.match(r"^\s{2}([A-Za-z_]+):", line)
+        # คีย์ของรายการ: "- name: X" (เริ่มรายการใหม่) หรือ "  packages:" — รองรับ "name : X" ที่มีเว้นวรรค
+        m = re.match(r"^(- |  )([A-Za-z_]+)\s*:\s*(.*)$", line)
         if m:
-            in_packages = m.group(1) == "packages"
+            if m.group(1) == "- ":
+                flush()
+                entry = {"name": None, "pkgs": []}
+            key, value = m.group(2), m.group(3).strip()
+            in_packages = key == "packages"
+            if key == "name":
+                entry["name"] = clean(value)
+            elif in_packages and value.startswith("["):       # รูปแบบ packages: [a, b]
+                entry["pkgs"] += [clean(x) for x in value.strip("[]").split(",") if clean(x)]
+                in_packages = False
             continue
         if in_packages:
             m = re.match(r"^\s*-\s+(\S+)", line)
             if m:
-                result[m.group(1).strip("'\"")] = name or "?"
-            elif line.strip():
+                entry["pkgs"].append(clean(m.group(1)))
+            else:
                 in_packages = False
+    flush()
     return result
 
 

@@ -20,6 +20,7 @@ sys.path.insert(0, str(HERE))
 
 from apkbuild import V2_ID, V3_ID, build_apk  # noqa: E402
 from nutscan import actions, apkinfo, reference, report, scanner  # noqa: E402
+from nutscan import ioc as scanner_ioc  # noqa: E402
 from nutscan.adb import Adb, AdbError  # noqa: E402
 from nutscan.config import BASELINE_DIR, LEVEL_DANGER, LEVEL_OK, LEVEL_SUSPECT  # noqa: E402
 
@@ -104,6 +105,11 @@ class ParserTests(unittest.TestCase):
                                    "REQUEST_INSTALL_PACKAGES: deny\n")
         self.assertEqual(ops, {"a.b": {"SYSTEM_ALERT_WINDOW": "allow"}, "c.d": {"REQUEST_INSTALL_PACKAGES": "deny"}})
         self.assertEqual(scanner.parse_deviceidle_user("system,x.y,1\nuser,a.b,10\n"), {"a.b"})
+
+    def test_ioc_name_with_space_before_colon(self):
+        # ฐานข้อมูลจริงมีรายการเขียนแบบ "- name : jjspy"
+        text = "- name: RealtimeSpy\n  packages:\n  - a.b\n- name : jjspy\n  packages:\n  - c.d\n"
+        self.assertEqual(scanner_ioc.parse_ioc_yaml(text), {"a.b": "RealtimeSpy", "c.d": "jjspy"})
 
     def test_impersonation(self):
         self.assertEqual(scanner.impersonation_keyword("com.pea.billpay"), "pea")
