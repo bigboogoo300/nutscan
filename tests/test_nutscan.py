@@ -1,0 +1,282 @@
+# -*- coding: utf-8 -*-
+"""ชุดทดสอบ NutScan — รัน: python -m unittest discover -s tests -v"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+FIX = HERE / "fixtures"
+TMP_HOME = tempfile.mkdtemp(prefix="nutscan-test-")
+os.environ["NUTSCAN_HOME"] = TMP_HOME          # ต้องตั้งก่อน import nutscan
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+from apkbuild import V2_ID, V3_ID, build_apk  # noqa: E402
+from nutscan import actions, apkinfo, reference, report, scanner  # noqa: E402
+from nutscan.adb import Adb, AdbError  # noqa: E402
+from nutscan.config import BASELINE_DIR, LEVEL_DANGER, LEVEL_OK, LEVEL_SUSPECT  # noqa: E402
+
+BANK = "com.examplebank.mobile"
+BANK_SHA = "ea430e4669aabac9e0278e1281d949faa43c2d54cb570dc20de6c5cd10363ca8"
+DEBUG_SHA = "a7b7a30e7a96d55686b283affb58cc4d99c7315e3fa1713bec40adfe51c94fdb"
+IOCS = {"com.thetruth": "TheTruthSpy"}
+
+
+def fake_adb(scenario):
+    os.environ["FAKE_SCENARIO"] = scenario
+    return Adb(path=sys.executable, serial="R58W12ABCDE", prefix_args=[str(HERE / "fake_adb.py")])
+
+
+def setUpModule():
+    apk_dir = Path(TMP_HOME) / "fake_apks"
+    apk_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["FAKE_APK_DIR"] = str(apk_dir)
+    bank = (FIX / "bank_cert.der").read_bytes()
+    crook = (FIX / "crook_cert.der").read_bytes()
+    build_apk(apk_dir / ("clean__%s.apk" % BANK), bank)
+    build_apk(apk_dir / ("infected__%s.apk" % BANK), (FIX / "aosp_testkey_cert.der").read_bytes())
+    shutil.copy(FIX / "debug_v1.apk", apk_dir / "any__com.pea.billpay.apk")
+    for p in ("com.thetruth", "com.evil.keyboard", "com.fun.game", "com.whatsapp"):
+        build_apk(apk_dir / ("any__%s.apk" % p), crook)
+
+
+def tearDownModule():
+    shutil.rmtree(TMP_HOME, ignore_errors=True)
+
+
+class ApkInfoTests(unittest.TestCase):
+    def test_v1_debug_key_and_hook_lib(self):
+        info = apkinfo.analyze_apk(FIX / "debug_v1.apk")
+        self.assertEqual(info.schemes, ["v1"])
+        self.assertEqual(info.cert_sha256, [DEBUG_SHA])          # ค่าเดียวกับ keytool -printcert
+        self.assertTrue(info.certs[0].is_debug)
+        self.assertEqual(info.hook_libs, ["lib/arm64-v8a/libfrida-gadget.so"])
+        self.assertEqual(len(info.native_libs), 2)
+
+    def test_v2_cert_and_subject(self):
+        p = Path(TMP_HOME) / "b.apk"
+        build_apk(p, (FIX / "bank_cert.der").read_bytes())
+        info = apkinfo.analyze_apk(p)
+        self.assertEqual(info.schemes, ["v2"])
+        self.assertEqual(info.cert_sha256, [BANK_SHA])           # ค่าเดียวกับ apksigtool / openssl
+        self.assertIn("CN=Example Bank Mobile", info.certs[0].subject)
+        self.assertEqual(info.weak_keys, [])
+
+    def test_v3_preferred_and_aosp_testkey(self):
+        p = Path(TMP_HOME) / "t.apk"
+        build_apk(p, (FIX / "aosp_testkey_cert.der").read_bytes(), scheme_ids=(V2_ID, V3_ID))
+        info = apkinfo.analyze_apk(p)
+        self.assertEqual(info.schemes, ["v2", "v3"])
+        self.assertEqual(info.certs[0].aosp_key, "testkey")
+        self.assertIn("test key", info.weak_keys[0])
+
+    def test_broken_zip_reported(self):
+        p = Path(TMP_HOME) / "broken.apk"
+        p.write_bytes(b"PK\x03\x04garbage" + b"\x00" * 64)
+        info = apkinfo.analyze_apk(p)
+        self.assertTrue(info.errors)
+
+    def test_java_hashcode_matches_java(self):
+        # ค่าอ้างอิงคำนวณด้วย java.util.Arrays.hashCode จริง
+        self.assertEqual(apkinfo.java_hashcode((FIX / "bank_cert.der").read_bytes()), "63a05253")
+        self.assertEqual(apkinfo.java_hashcode((FIX / "aosp_testkey_cert.der").read_bytes()), "d7f1f224")
+
+
+class ParserTests(unittest.TestCase):
+    def test_dumpsys_signatures(self):
+        text = ("  Package [a.b] (x):\n    versionName=2.0\n"
+                "    signatures=PackageSignatures{1 version:3, signatures:[D7F1F224, 12ab], past signatures:[9]}\n"
+                "      android.permission.READ_SMS: granted=true, flags=[]\n"
+                "      android.permission.CAMERA: granted=false, flags=[]\n")
+        d = scanner.parse_dumpsys_packages(text, {"a.b"})["a.b"]
+        self.assertEqual(d["sigs"], ["d7f1f224", "12ab"])
+        self.assertEqual(d["granted"], {"android.permission.READ_SMS"})
+
+    def test_appops_and_idle(self):
+        ops = scanner.parse_appops("@@a.b\nSYSTEM_ALERT_WINDOW: allow; time=+1d\nNo operations.\n@@c.d\n"
+                                   "REQUEST_INSTALL_PACKAGES: deny\n")
+        self.assertEqual(ops, {"a.b": {"SYSTEM_ALERT_WINDOW": "allow"}, "c.d": {"REQUEST_INSTALL_PACKAGES": "deny"}})
+        self.assertEqual(scanner.parse_deviceidle_user("system,x.y,1\nuser,a.b,10\n"), {"a.b"})
+
+    def test_impersonation(self):
+        self.assertEqual(scanner.impersonation_keyword("com.pea.billpay"), "pea")
+        self.assertEqual(scanner.impersonation_keyword("th.go.revenue.refund"), "revenue")
+        self.assertEqual(scanner.impersonation_keyword("com.peach.game"), "")
+
+    def test_patch_age(self):
+        self.assertEqual(scanner.patch_age_days("2025-11-29", date(2026, 11, 29)), 365)
+        self.assertIsNone(scanner.patch_age_days(""))
+
+
+class RealFormatTests(unittest.TestCase):
+    """รูปแบบผลลัพธ์จากมือถือจริงที่เคยทำให้ตรวจพลาด"""
+
+    def test_device_admin_real_dump(self):
+        dump = ("Current Device Policy Manager state:\n  Enabled Device Admins (User 0, provisioningState: 0):\n"
+                "    com.pea.billpay/.AdminReceiver:\n      uid=10234\n      policies:\n        force-lock\n"
+                "    com.google.android.gms/com.google.android.gms.mdm.receivers.MdmDeviceAdminReceiver:\n"
+                "      uid=10120\n  Device Owner:\n    something/.NotAnAdmin:\n")
+        self.assertEqual(scanner.parse_device_admins(dump), {"com.pea.billpay", "com.google.android.gms"})
+        self.assertEqual(scanner.parse_device_admins("admin=ComponentInfo{a.b/a.b.R}"), {"a.b"})
+
+    def test_appops_uid_mode(self):
+        ops = scanner.parse_appops("@@a.b\nUid mode: REQUEST_INSTALL_PACKAGES: allow\n"
+                                   "REQUEST_INSTALL_PACKAGES: default\n")
+        self.assertEqual(ops["a.b"]["REQUEST_INSTALL_PACKAGES"], "allow")
+
+    def test_appops_split_into_chunks(self):
+        log = Path(TMP_HOME) / "calls.txt"
+        os.environ.update(FAKE_MANY="100", FAKE_CALL_LOG=str(log))
+        try:
+            res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        finally:
+            del os.environ["FAKE_MANY"], os.environ["FAKE_CALL_LOG"]
+        sizes = [int(x) for x in log.read_text().split()]
+        self.assertEqual(len(sizes), 3)                       # 107 แอป → 3 ชุด
+        self.assertTrue(all(s < 4000 for s in sizes))
+        fillers = [a for a in res.apps if a.package.startswith("com.filler")]
+        self.assertEqual(len(fillers), 100)
+        self.assertTrue(all(a.appops.get("SYSTEM_ALERT_WINDOW") == "allow" for a in fillers))
+
+    def test_corrupt_zip_does_not_stop_scan(self):
+        """มัลแวร์ที่แก้ ZIP ให้เครื่องมือเปิดไม่ได้ ต้องถูกนับเป็นสัญญาณ ไม่ใช่ทำให้สแกนล่ม"""
+        apk_dir = Path(os.environ["FAKE_APK_DIR"])
+        bad = apk_dir / "any__com.evil.keyboard.apk"
+        keep = bad.read_bytes()
+        raw = bytearray(keep)
+        raw[raw.find(b"PK\x01\x02") + 6] = 0x48          # 'version needed' = 7.2 → NotImplementedError ใน zipfile
+        bad.write_bytes(bytes(raw))
+        try:
+            res = scanner.scan_device(fake_adb("infected"), IOCS, {}, log=lambda *_: None)
+        finally:
+            bad.write_bytes(keep)
+        kb = res.find("com.evil.keyboard")
+        self.assertTrue(kb.has("anti_analysis"))
+        self.assertFalse(res.incomplete)
+
+    def test_unplugged_mid_scan_is_flagged(self):
+        os.environ["FAKE_FAIL_ON"] = "settings get secure enabled_accessibility_services"
+        try:
+            res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        finally:
+            del os.environ["FAKE_FAIL_ON"]
+        self.assertTrue(res.incomplete)
+        self.assertEqual(res.failed_checks, ["ตรวจ Accessibility"])
+        self.assertEqual(res.flags[0].severity, "high")
+        self.assertIn("สแกนไม่ครบ", res.flags[0].text)
+
+    def test_phone_without_user_apps(self):
+        res = scanner.scan_device(fake_adb("empty"), IOCS, {}, log=lambda *_: None)
+        self.assertEqual(res.apps, [])
+
+
+class ScenarioTests(unittest.TestCase):
+    """เครื่องสะอาด → บันทึกค่าอ้างอิง → ตรวจเครื่องที่ติดมัลแวร์"""
+
+    @classmethod
+    def setUpClass(cls):
+        clean = fake_adb("clean")
+        cls.record_msg = reference.record_official(clean, BANK, "Example Bank")
+        cls.clean = scanner.scan_device(clean, IOCS, reference.load_official(), log=lambda *_: None)
+        # รายการแอประบบของรุ่นเดียวกัน (Android 12) จากเครื่องสะอาด
+        info = {"brand": "samsung", "model": "SM-A156E", "sdk": "31"}
+        BASELINE_DIR.mkdir(parents=True, exist_ok=True)
+        (BASELINE_DIR / (reference.baseline_key(info) + ".json")).write_text(json.dumps(
+            {"packages": ["android", "com.android.systemui", "com.android.settings"]}), encoding="utf-8")
+        cls.adb = fake_adb("infected")
+        cls.res = scanner.scan_device(cls.adb, IOCS, reference.load_official(), log=lambda *_: None)
+
+    def app(self, pkg):
+        return self.res.find(pkg)
+
+    def test_official_recorded(self):
+        db = reference.load_official()
+        self.assertEqual(db[BANK]["cert_sha256"], [BANK_SHA])
+        self.assertEqual(db[BANK]["sig_hashcodes"], ["63a05253"])
+
+    def test_clean_device(self):
+        self.assertEqual(self.clean.counts()[LEVEL_DANGER], 0)
+        bank = self.clean.find(BANK)
+        self.assertEqual(bank.level, LEVEL_OK)
+        self.assertTrue(bank.has("official_ok"))
+        self.assertEqual(self.clean.find("com.whatsapp").level, LEVEL_OK)   # แอปแชทจากสโตร์ไม่โดนเตือน
+        self.assertFalse([f for f in self.clean.flags if f.severity == "high"])
+
+    def test_modified_bank_app(self):
+        bank = self.app(BANK)
+        self.assertEqual(bank.level, LEVEL_DANGER)
+        self.assertTrue(bank.has("official_modified"))
+        self.assertTrue(bank.has("official_not_store"))
+        self.assertEqual(bank.deep["certs"][0]["weak_key"], "test key สาธารณะของ AOSP (testkey)")
+
+    def test_stalkerware_ioc(self):
+        self.assertEqual(self.app("com.thetruth").level, LEVEL_DANGER)
+        self.assertEqual(self.app("com.thetruth").ioc_name, "TheTruthSpy")
+
+    def test_fake_utility_app(self):
+        a = self.app("com.pea.billpay")
+        for key in ("impersonation", "accessibility", "device_admin", "sideload", "notif_listener", "sms_perm",
+                    "install_packages", "overlay", "battery_whitelist", "restricted_settings", "hook_lib"):
+            self.assertTrue(a.has(key), key)
+        self.assertEqual(a.level, LEVEL_DANGER)    # เลียนแบบหน่วยงาน + เซ็นด้วย debug key
+        self.assertGreaterEqual(a.score, 30)
+
+    def test_real_accessibility_tool_exempt(self):
+        tb = self.app("com.google.android.marvin.talkback")
+        self.assertFalse(tb.has("accessibility"))
+        self.assertTrue(tb.has("accessibility_tool"))
+        self.assertEqual(tb.level, LEVEL_OK)
+
+    def test_levels(self):
+        self.assertEqual(self.app("com.evil.keyboard").level, LEVEL_SUSPECT)
+        self.assertEqual(self.app("com.fun.game").level, LEVEL_OK)
+        self.assertEqual(self.app("com.whatsapp").level, LEVEL_OK)
+        self.assertEqual([a.level for a in self.res.apps][:3], [LEVEL_DANGER] * 3)
+
+    def test_device_flags(self):
+        high = " ".join(f.text for f in self.res.flags if f.severity == "high")
+        warn = " ".join(f.text for f in self.res.flags if f.severity == "warn")
+        self.assertIn("Wireless debugging เปิดค้าง", high)
+        self.assertIn("Play Protect ถูกปิด", high)
+        self.assertIn("com.adups.fota.sysoper", high)
+        self.assertIn("แพตช์ความปลอดภัยเก่า", warn)
+        self.assertIn("Android 12", warn)
+        self.assertEqual(self.res.extra_system, ["com.adups.fota.sysoper"])
+
+    def test_uninstall_device_admin_explains(self):
+        with self.assertRaises(AdbError) as cm:
+            actions.uninstall_app(self.adb, "com.pea.billpay")
+        self.assertIn("ผู้ดูแลอุปกรณ์", str(cm.exception))
+        self.assertIn("สำเร็จ", actions.uninstall_app(self.adb, "com.thetruth"))
+
+    def test_record_official_refuses_sideloaded(self):
+        with self.assertRaises(AdbError):
+            reference.record_official(self.adb, BANK, "Example Bank")
+
+    def test_reports(self):
+        log = actions.ActionLog()
+        log.add("ถอนการติดตั้ง", "com.thetruth", "สำเร็จ")
+        tech = report.export_technician(self.res, log.items)
+        cust = report.export_customer(self.res, {"name": "คุณสมชาย", "phone": "081-000-0000"},
+                                      {"shop": "ร้านทดสอบ", "technician": "ช่างเอ"}, log.items)
+        t, c = Path(tech).read_text(encoding="utf-8"), Path(cust).read_text(encoding="utf-8")
+        self.assertIn("test key สาธารณะของ AOSP", t)
+        self.assertTrue(Path(tech.replace(".html", ".csv")).is_file())
+        self.assertIn("คุณสมชาย", c)
+        self.assertIn("พบแอปอันตราย", c)
+        self.assertIn("com.thetruth", c)
+
+    def test_bad_package_name_rejected(self):
+        with self.assertRaises(AdbError):
+            actions.force_stop(self.adb, "x; rm -rf /")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,516 @@
+# -*- coding: utf-8 -*-
+"""เก็บข้อมูลจากมือถือ ให้คะแนนความเสี่ยงรายแอป และธงระดับเครื่อง"""
+
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+from .adb import AdbError, check_pkg
+from .apkinfo import analyze_apk
+from .config import (ACCESSIBILITY_TOOLS, AOSP_TEST_KEY_HASHCODES, APPOPS_CHECKED, CACHE_DIR,
+                     DEEP_CHECK_MAX_APPS, DEEP_CHECK_MIN_SCORE, IMPERSONATION_EXACT, IMPERSONATION_SUBSTR,
+                     INSTALLER_LABELS, KNOWN_SMS_APPS, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER,
+                     LEVEL_SUSPECT, MIN_SUPPORTED_SDK, PATCH_MAX_AGE_DAYS, SHOWN_PERMS, SMS_PERMS,
+                     THRESHOLD_HIGH, THRESHOLD_SUSPECT, TRUSTED_INSTALLERS, WEIGHTS)
+from .reference import compare_baseline
+
+APPOPS_CHUNK = 40
+
+
+# --------------------------------------------------------------------------- #
+#  โครงสร้างผลลัพธ์
+# --------------------------------------------------------------------------- #
+@dataclass
+class Reason:
+    key: str
+    points: int
+    text: str
+
+
+@dataclass
+class AppResult:
+    package: str
+    installer: str = ""
+    version: str = ""
+    first_install: str = ""
+    granted: list = field(default_factory=list)
+    sig_hashcodes: list = field(default_factory=list)
+    appops: dict = field(default_factory=dict)
+    reasons: list = field(default_factory=list)
+    ioc_name: str = ""
+    official_name: str = ""
+    impersonates: str = ""
+    deep: dict = field(default_factory=dict)
+
+    def add(self, key, text, points=None):
+        if self.has(key):
+            return
+        self.reasons.append(Reason(key, WEIGHTS.get(key, 0) if points is None else points, text))
+
+    def note(self, key, text):
+        self.add(key, text, points=0)
+
+    def has(self, key):
+        return any(r.key == key for r in self.reasons)
+
+    def drop(self, key):
+        self.reasons = [r for r in self.reasons if r.key != key]
+
+    @property
+    def score(self):
+        return sum(r.points for r in self.reasons)
+
+    @property
+    def from_store(self):
+        return self.installer in TRUSTED_INSTALLERS
+
+    @property
+    def level(self):
+        if self.ioc_name or self.has("official_modified"):
+            return LEVEL_DANGER
+        if self.score >= THRESHOLD_HIGH:
+            return LEVEL_HIGH
+        if self.score >= THRESHOLD_SUSPECT:
+            return LEVEL_SUSPECT
+        return LEVEL_OK
+
+    @property
+    def installer_label(self):
+        if not self.installer or self.installer == "null":
+            return "ไม่ทราบ (ไฟล์ APK/ADB)"
+        return TRUSTED_INSTALLERS.get(self.installer) or INSTALLER_LABELS.get(self.installer) or self.installer
+
+    @property
+    def display_name(self):
+        return self.official_name or self.package
+
+    def to_dict(self):
+        return {
+            "package": self.package, "official_name": self.official_name, "level": self.level,
+            "score": self.score, "installer": self.installer_label, "installer_package": self.installer,
+            "version": self.version, "first_install": self.first_install,
+            "stalkerware_family": self.ioc_name,
+            "reasons": [{"points": r.points, "text": r.text} for r in self.reasons],
+            "permissions": [SHOWN_PERMS.get(p, p) for p in self.granted],
+            "deep_check": self.deep,
+        }
+
+
+@dataclass
+class DeviceFlag:
+    severity: str   # high | warn | info | ok
+    text: str
+
+
+@dataclass
+class ScanResult:
+    device: dict
+    flags: list
+    apps: list
+    extra_system: list
+    has_baseline: bool
+    deep_enabled: bool
+    failed_checks: list = field(default_factory=list)   # ส่วนที่ตรวจไม่ได้ (มือถือหลุด/ไม่ตอบ)
+    scanned_at: str = field(default_factory=lambda: datetime.now().strftime("%Y-%m-%d %H:%M"))
+
+    @property
+    def incomplete(self):
+        return bool(self.failed_checks)
+
+    def counts(self):
+        return {k: sum(1 for a in self.apps if a.level == k) for k in LEVEL_ORDER}
+
+    def find(self, pkg):
+        return next((a for a in self.apps if a.package == pkg), None)
+
+
+# --------------------------------------------------------------------------- #
+#  ตัวอ่านผลคำสั่ง (แยกไว้ทดสอบได้)
+# --------------------------------------------------------------------------- #
+def parse_pm_list(out):
+    apps = {}
+    for line in out.splitlines():
+        m = re.match(r"^package:(\S+?)(?:\s+installer=(\S+))?\s*$", line.strip())
+        if m:
+            apps[m.group(1)] = "" if m.group(2) in (None, "null") else m.group(2)
+    return apps
+
+
+def parse_dumpsys_packages(text, wanted):
+    info, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^\s*Package \[([^\]]+)\]", line)
+        if m:
+            pkg = m.group(1)
+            cur = pkg if (pkg in wanted and pkg not in info) else None
+            if cur:
+                info[cur] = {"version": "", "first_install": "", "granted": set(), "sigs": [], "installer": ""}
+            continue
+        if not cur:
+            continue
+        s = line.strip()
+        d = info[cur]
+        if s.startswith("versionName="):
+            d["version"] = s.split("=", 1)[1]
+        elif s.startswith("firstInstallTime="):
+            d["first_install"] = s.split("=", 1)[1]
+        elif s.startswith("installerPackageName=") and not d["installer"]:
+            d["installer"] = s.split("=", 1)[1]
+        elif "PackageSignatures{" in s and not d["sigs"]:
+            m = re.search(r"PackageSignatures\{[^}]*?\bsignatures:\[([0-9a-fA-F, ]*)\]", s)
+            if m:
+                d["sigs"] = [x.strip().lower() for x in m.group(1).split(",") if x.strip()]
+        else:
+            m = re.match(r"^([\w.]+): granted=true", s)
+            if m:
+                d["granted"].add(m.group(1))
+    return info
+
+
+def parse_components(value):
+    pkgs = set()
+    for comp in re.split(r"[:\s]+", (value or "").strip()):
+        if "/" in comp:
+            pkgs.add(comp.split("/", 1)[0])
+    return pkgs
+
+
+def parse_device_admins(text):
+    """รองรับทั้งรูปแบบจริงของ Android ('  pkg/.Receiver:' ใต้หัวข้อ Enabled Device Admins)
+    และรูปแบบ ComponentInfo{pkg/cls}"""
+    pkgs = set(re.findall(r"ComponentInfo\{([^/}\s]+)/", text))
+    in_admins = False
+    for line in text.splitlines():
+        if "Device Admins" in line or "Active admins" in line:
+            in_admins = True
+            continue
+        if in_admins:
+            m = re.match(r"^\s+([A-Za-z][\w.]*)/[\w.$]+:\s*$", line)
+            if m:
+                pkgs.add(m.group(1))
+            elif re.match(r"^\S|^ {1,2}\S", line):   # หัวข้อใหม่ (ย่อหน้า 0–2 ช่อง) = จบรายการผู้ดูแล
+                in_admins = False
+    return pkgs
+
+
+def parse_launcher(text):
+    pkgs = set()
+    for line in text.splitlines():
+        m = re.match(r"^\s*([A-Za-z][\w.]*)/[\w.$]+\s*$", line) or re.search(r"packageName=([\w.]+)", line)
+        if m:
+            pkgs.add(m.group(1))
+    return pkgs
+
+
+def parse_appops(text):
+    result, cur = {}, None
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("@@"):
+            cur = s[2:]
+            result[cur] = {}
+        elif cur:
+            m = re.match(r"^(?:Uid mode: |Package mode: )?([A-Z_]+): (\w+)", s)
+            if m and m.group(1) in APPOPS_CHECKED and result[cur].get(m.group(1)) != "allow":
+                result[cur][m.group(1)] = m.group(2)
+    return result
+
+
+def parse_deviceidle_user(text):
+    return {m.group(1) for m in re.finditer(r"^\s*user,([\w.]+),", text, re.M)}
+
+
+def impersonation_keyword(pkg):
+    for token in re.split(r"[._]", pkg.lower()):
+        if token in IMPERSONATION_EXACT:
+            return token
+        for kw in IMPERSONATION_SUBSTR:
+            if kw in token:
+                return kw
+    return ""
+
+
+def patch_age_days(patch, today=None):
+    try:
+        d = datetime.strptime(patch.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        return None
+    return ((today or date.today()) - d).days
+
+
+# --------------------------------------------------------------------------- #
+#  การสแกน
+# --------------------------------------------------------------------------- #
+def _safe_shell(adb, cmd, log, label, timeout=90, failures=None):
+    try:
+        return adb.shell(cmd, timeout=timeout)
+    except AdbError as e:
+        log("⚠ %s ไม่ได้: %s" % (label, e))
+        if failures is not None and label not in failures:
+            failures.append(label)
+        return ""
+
+
+def _setting(adb, ns, key, log, label, failures):
+    out = _safe_shell(adb, "settings get %s %s" % (ns, key), log, label, 20, failures).strip()
+    return "" if out == "null" else out
+
+
+def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
+    def step(pct, msg):
+        if progress:
+            progress(pct, msg)
+
+    step(2, "อ่านข้อมูลเครื่อง...")
+    device = adb.device_info()
+
+    step(6, "อ่านรายชื่อแอปที่ติดตั้งเอง...")
+    pm = parse_pm_list(adb.shell("pm list packages -3 -i", timeout=60))
+    if not pm and not parse_pm_list(adb.shell("pm list packages", timeout=60)):
+        raise AdbError("อ่านรายชื่อแอปไม่ได้ — ตรวจว่ามือถือปลดล็อกและอนุญาต debugging แล้ว")
+    log("พบแอปที่ติดตั้งเอง %d แอป" % len(pm))
+    failures = []
+    pkgs = [p for p in pm if check_pkg_ok(p)]
+
+    step(15, "อ่านสิทธิ์และลายเซ็นของแอป...")
+    pinfo = parse_dumpsys_packages(_safe_shell(adb, "dumpsys package packages", log, "อ่านสิทธิ์และลายเซ็น", 240, failures), set(pkgs))
+
+    step(40, "ตรวจผู้ดูแลอุปกรณ์ / Accessibility / แจ้งเตือน / SMS / คีย์บอร์ด...")
+    admins = parse_device_admins(_safe_shell(adb, "dumpsys device_policy", log, "ตรวจ Device admin", failures=failures))
+    acc = parse_components(_setting(adb, "secure", "enabled_accessibility_services", log, "ตรวจ Accessibility", failures))
+    notif = parse_components(_setting(adb, "secure", "enabled_notification_listeners", log, "ตรวจการอ่านแจ้งเตือน", failures))
+    sms_default = _setting(adb, "secure", "sms_default_application", log, "ตรวจแอป SMS", failures)
+    ime = parse_components(_setting(adb, "secure", "enabled_input_methods", log, "ตรวจคีย์บอร์ด", failures)) | parse_components(
+        _setting(adb, "secure", "default_input_method", log, "ตรวจคีย์บอร์ด", failures))
+
+    step(50, "ตรวจแอปที่ซ่อนไอคอน...")
+    launcher = parse_launcher(_safe_shell(
+        adb, "cmd package query-activities --brief -a android.intent.action.MAIN "
+             "-c android.intent.category.LAUNCHER", log, "ตรวจไอคอน", failures=failures))
+    if len(launcher) < 3:
+        launcher = None   # คำสั่งไม่รองรับ → ไม่ตัดสินเรื่องไอคอน
+
+    step(58, "ตรวจสิทธิ์พิเศษ (แสดงทับ / ติดตั้งแอป / Restricted settings)...")
+    ops = {}
+    for i in range(0, len(pkgs), APPOPS_CHUNK):   # แบ่งเป็นชุด — มือถือรุ่นเก่ารับคำสั่งยาวไม่ได้
+        script = "for p in %s; do echo \"@@$p\"; for o in %s; do appops get $p $o 2>&1; done; done" % (
+            " ".join(pkgs[i:i + APPOPS_CHUNK]), " ".join(APPOPS_CHECKED))
+        ops.update(parse_appops(_safe_shell(adb, script, log, "ตรวจสิทธิ์พิเศษ (appops)", 240, failures)))
+    battery = parse_deviceidle_user(_safe_shell(adb, "dumpsys deviceidle whitelist", log, "ตรวจการจำกัดแบต", failures=failures))
+
+    step(66, "ตรวจแอประบบเทียบกับรายการอ้างอิง...")
+    try:
+        sys_out = adb.shell("pm list packages -s", timeout=60)
+        system_pkgs = [l.split(":", 1)[1].strip() for l in sys_out.splitlines() if l.startswith("package:")]
+    except AdbError:
+        system_pkgs = []
+    has_baseline, extra_system = compare_baseline(device, system_pkgs) if system_pkgs else (False, [])
+
+    step(72, "วิเคราะห์ความเสี่ยง...")
+    apps = []
+    for pkg in pkgs:
+        d = pinfo.get(pkg, {})
+        app = AppResult(package=pkg, installer=pm[pkg] or d.get("installer", ""),
+                        version=d.get("version", ""), first_install=d.get("first_install", ""),
+                        granted=sorted(p for p in d.get("granted", ()) if p in SHOWN_PERMS),
+                        sig_hashcodes=d.get("sigs", []), appops=ops.get(pkg, {}))
+        score_app(app, iocs, official_db, admins, acc, notif, sms_default, ime, launcher, battery)
+        apps.append(app)
+
+    if deep:
+        candidates = [a for a in apps if needs_deep_check(a)]
+        candidates.sort(key=lambda a: -a.score)
+        if len(candidates) > DEEP_CHECK_MAX_APPS:
+            log("มีแอปต้องตรวจเชิงลึก %d แอป — ตรวจ %d แอปที่คะแนนสูงสุดก่อน" % (len(candidates), DEEP_CHECK_MAX_APPS))
+            candidates = candidates[:DEEP_CHECK_MAX_APPS]
+        for i, app in enumerate(candidates):
+            step(75 + 23 * i // max(1, len(candidates)), "ตรวจเชิงลึก (ดึง APK) %s..." % app.package)
+            deep_check(adb, app, official_db, log)
+            if app.deep.get("error") and "ตรวจเชิงลึก (ดึง APK)" not in failures:
+                failures.append("ตรวจเชิงลึก (ดึง APK)")
+
+    flags = device_flags(adb, device, has_baseline, extra_system)
+    if failures:
+        flags.insert(0, DeviceFlag("high", "สแกนไม่ครบ — ตรวจไม่ได้: %s (มือถือหลุดหรือไม่ตอบ) "
+                                           "ต่อสายใหม่แล้วสแกนซ้ำ ห้ามใช้ผลนี้สรุปว่าเครื่องปลอดภัย"
+                                           % ", ".join(failures)))
+    step(100, "สแกนเสร็จ")
+    apps.sort(key=lambda a: (LEVEL_ORDER[a.level], -a.score, a.package))
+    return ScanResult(device=device, flags=flags, apps=apps, extra_system=extra_system,
+                      has_baseline=has_baseline, deep_enabled=deep, failed_checks=failures)
+
+
+def check_pkg_ok(pkg):
+    try:
+        check_pkg(pkg)
+        return True
+    except AdbError:
+        return False
+
+
+def score_app(app, iocs, official_db, admins, acc, notif, sms_default, ime, launcher, battery):
+    pkg = app.package
+    official = official_db.get(pkg)
+    test_key_hits = [AOSP_TEST_KEY_HASHCODES[h] for h in app.sig_hashcodes if h in AOSP_TEST_KEY_HASHCODES]
+
+    if pkg in iocs:
+        app.ioc_name = iocs[pkg]
+        app.add("ioc", "ตรงกับฐานข้อมูลแอปแอบติดตาม (stalkerware): %s" % iocs[pkg])
+
+    if test_key_hits and (official or impersonation_keyword(pkg)):
+        app.add("official_modified", "เซ็นด้วย test key สาธารณะของ AOSP (%s) — แบบที่ Hirudo ใช้ "
+                                     "(ลบแล้วลงใหม่จาก Play Store เท่านั้น)" % test_key_hits[0])
+    elif test_key_hits:
+        app.add("test_key", "เซ็นด้วย test key สาธารณะของ AOSP (%s)" % test_key_hits[0])
+
+    if official:
+        app.official_name = official.get("name", "")
+        if not app.from_store:
+            app.add("official_not_store", "แอป %s ไม่ได้ติดตั้งจากสโตร์ (%s) — อาจเป็นตัวดัดแปลง"
+                    % (app.official_name, app.installer_label))
+        known = set(official.get("sig_hashcodes", []))
+        if known and app.sig_hashcodes:
+            if known & set(app.sig_hashcodes):
+                app.note("official_ok", "ลายเซ็นตรงกับแอปทางการที่ร้านบันทึกไว้")
+            else:
+                app.add("official_modified", "ลายเซ็นไม่ตรงกับแอปทางการ — แอปธนาคาร/หน่วยงานถูกดัดแปลง "
+                                             "(ลบแล้วลงใหม่จาก Play Store เท่านั้น)")
+    elif not app.from_store:
+        kw = impersonation_keyword(pkg)
+        if kw:
+            app.impersonates = kw
+            app.add("impersonation", "ชื่อแพ็กเกจเลียนแบบธนาคาร/หน่วยงาน (\"%s\") แต่ไม่ใช่แอปทางการ" % kw)
+
+    if pkg in acc:
+        if pkg in ACCESSIBILITY_TOOLS and app.from_store:
+            app.note("accessibility_tool", "เปิด Accessibility แต่เป็นเครื่องมือช่วยเหลือพิเศษตัวจริง (ยกเว้นคะแนน)")
+        else:
+            app.add("accessibility", "เปิดบริการช่วยเหลือพิเศษ (Accessibility) — อ่านหน้าจอและกดแทนเจ้าของได้")
+    if pkg in admins:
+        app.add("device_admin", "เป็นผู้ดูแลอุปกรณ์ (Device admin) — ทำให้ถอนการติดตั้งไม่ได้")
+    if sms_default.split("/")[0] == pkg and pkg not in KNOWN_SMS_APPS:
+        app.add("sms_default", "ตั้งตัวเองเป็นแอป SMS หลัก — อ่านและซ่อน OTP ได้")
+    if not app.from_store and not official:   # แอปทางการมีข้อความเฉพาะอยู่แล้ว
+        app.add("sideload", "ไม่ได้ติดตั้งจากร้านค้าแอป (%s)" % app.installer_label)
+    # แอปจากสโตร์ที่ขอสิทธิ์ระดับรองเป็นเรื่องปกติ (แชท/แจ้งเตือน) → ลดคะแนนแต่ยังแสดงให้ช่างเห็น
+    store_cut = {"notif_listener": 1, "overlay": 0, "battery_whitelist": 0} if app.from_store else {}
+    if pkg in notif:
+        app.add("notif_listener", "อ่านการแจ้งเตือนทั้งหมดได้ (รวม OTP และข้อความแชท)", store_cut.get("notif_listener"))
+    sms = [p for p in app.granted if p in SMS_PERMS]
+    if sms:
+        app.add("sms_perm", "ได้สิทธิ์ " + ", ".join(SHOWN_PERMS[p] for p in sms))
+    if app.appops.get("REQUEST_INSTALL_PACKAGES") == "allow":
+        app.add("install_packages", "ได้สิทธิ์ติดตั้งแอปอื่น (ใช้โหลดมัลแวร์ตัวจริงเพิ่ม)")
+    if launcher is not None and pkg not in launcher:
+        app.add("hidden_icon", "ไม่มีไอคอนในหน้าแอป (ซ่อนตัว)")
+    if app.appops.get("SYSTEM_ALERT_WINDOW") == "allow":
+        app.add("overlay", "แสดงทับแอปอื่นได้ (หน้าล็อกอินปลอม/จอดำ)", store_cut.get("overlay"))
+    if pkg in battery:
+        app.add("battery_whitelist", "ไม่ถูกจำกัดแบต (รันค้างตลอด)", store_cut.get("battery_whitelist"))
+    if app.appops.get("ACCESS_RESTRICTED_SETTINGS") == "allow" and not app.from_store:
+        app.add("restricted_settings", "ผู้ใช้กด 'อนุญาตการตั้งค่าที่จำกัด' ให้แอปที่ลงเอง (Android 13+)")
+    if pkg in ime and not app.from_store:
+        app.add("keyboard_sideload", "เป็นคีย์บอร์ดที่ลงจากนอกสโตร์ — เห็นทุกอย่างที่พิมพ์")
+    others = [SHOWN_PERMS[p] for p in app.granted if p not in SMS_PERMS]
+    if others:
+        app.note("perms", "สิทธิ์อื่นที่ได้รับ: " + ", ".join(others))
+
+
+def needs_deep_check(app):
+    if app.official_name:
+        return not app.has("official_ok") or not app.from_store
+    if app.impersonates or app.has("test_key"):
+        return True
+    return not app.from_store and app.score >= DEEP_CHECK_MIN_SCORE
+
+
+def deep_check(adb, app, official_db, log=print):
+    """ดึง APK มาตรวจลายเซ็นและไลบรารี hook"""
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(dir=CACHE_DIR))
+    try:
+        files = adb.pull_apks(app.package, tmp)
+        info = analyze_apk(files[0], files[1:])
+    except Exception as e:  # noqa: BLE001 — แอปเดียวมีปัญหา ต้องไม่ทำให้การสแกนทั้งเครื่องหยุด
+        app.deep = {"error": str(e)}
+        log("⚠ ตรวจเชิงลึก %s ไม่ได้: %s" % (app.package, e))
+        return app
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    app.deep = {
+        "schemes": info.schemes,
+        "certs": [{"sha256": c.sha256, "subject": c.subject, "weak_key": c.weak_key_label} for c in info.certs],
+        "hook_libs": info.hook_libs,
+        "native_libs": len(info.native_libs),
+        "errors": info.errors,
+    }
+    official = official_db.get(app.package)
+    weak = info.weak_keys
+    if official and official.get("cert_sha256"):
+        if set(official["cert_sha256"]) & set(info.cert_sha256):
+            app.drop("official_modified")   # ยืนยันด้วยใบรับรองเต็ม
+            app.note("official_ok", "ยืนยันแล้ว: ใบรับรองตรงกับแอปทางการ")
+        elif info.certs:
+            app.add("official_modified", "ใบรับรองไม่ตรงกับแอปทางการ (%s…) — แอปถูกดัดแปลง"
+                    % info.certs[0].sha256[:16])
+    if weak:
+        if official or app.impersonates:
+            app.drop("official_modified")   # หลักฐานจากไฟล์จริงชัดกว่า → ใช้ข้อความนี้แทน
+            app.add("official_modified", "เซ็นด้วย %s — แอปธนาคาร/หน่วยงานของจริงไม่ใช้คีย์นี้" % weak[0])
+        else:
+            app.add("test_key", "เซ็นด้วย %s" % weak[0])
+    if info.hook_libs:
+        app.add("hook_lib", "มีไลบรารี hook/ดัดแปลงแอป: " + ", ".join(sorted({p.rsplit("/", 1)[-1] for p in info.hook_libs})))
+    if any("ZIP" in e for e in info.errors):
+        app.add("anti_analysis", "ไฟล์ APK ถูกแก้ให้เครื่องมือวิเคราะห์เปิดไม่ได้")
+    return app
+
+
+def device_flags(adb, device, has_baseline, extra_system):
+    flags = []
+    wifi = adb.setting("global", "adb_wifi_enabled")
+    if wifi == "1":
+        if adb.is_wireless:
+            flags.append(DeviceFlag("info", "Wireless debugging เปิดอยู่ (ร้านเชื่อมต่อผ่าน WiFi) — ปิดก่อนคืนเครื่อง"))
+        else:
+            flags.append(DeviceFlag("high", "Wireless debugging เปิดค้างโดยร้านไม่ได้เปิด — สัญญาณแบบ RatHat"))
+    age = patch_age_days(device.get("patch", ""))
+    if age is None:
+        flags.append(DeviceFlag("info", "อ่านวันแพตช์ความปลอดภัยไม่ได้"))
+    elif age > PATCH_MAX_AGE_DAYS:
+        flags.append(DeviceFlag("warn", "แพตช์ความปลอดภัยเก่า %d เดือน (%s)" % (age // 30, device["patch"])))
+    else:
+        flags.append(DeviceFlag("ok", "แพตช์ความปลอดภัย %s" % device["patch"]))
+    try:
+        sdk = int(device.get("sdk") or 0)
+    except ValueError:
+        sdk = 0
+    if 0 < sdk < MIN_SUPPORTED_SDK:
+        flags.append(DeviceFlag("warn", "Android %s — ไม่ได้รับแพตช์ความปลอดภัยแล้ว ไม่ควรใช้ทำธุรกรรม"
+                                % device.get("android", "?")))
+    consent = adb.setting("global", "package_verifier_user_consent")
+    verifier = adb.setting("global", "package_verifier_enable")
+    if consent == "-1" or verifier == "0":
+        flags.append(DeviceFlag("high", "Google Play Protect ถูกปิด — เปิดคืนก่อนคืนเครื่อง"))
+    elif consent == "1":
+        flags.append(DeviceFlag("ok", "Google Play Protect เปิดอยู่"))
+    else:
+        flags.append(DeviceFlag("info", "ตรวจสถานะ Play Protect ไม่ได้ — ดูเองใน Play Store > Play Protect"))
+    if has_baseline:
+        if extra_system:
+            shown = ", ".join(extra_system[:8]) + (" …" if len(extra_system) > 8 else "")
+            flags.append(DeviceFlag("high", "แอประบบไม่ตรงกับเครื่องสะอาดรุ่นเดียวกัน %d แอป: %s "
+                                            "(อาจเป็นมัลแวร์ในเฟิร์มแวร์ ต้องแฟลชรอม)" % (len(extra_system), shown)))
+        else:
+            flags.append(DeviceFlag("ok", "แอประบบตรงกับรายการอ้างอิงของรุ่นนี้"))
+    else:
+        flags.append(DeviceFlag("info", "ยังไม่มีรายการแอประบบอ้างอิงของรุ่นนี้ — บันทึกได้จากเครื่องสะอาดรุ่นเดียวกัน"))
+    if (device.get("brand") or "").lower() == "samsung":
+        flags.append(DeviceFlag("info", "Samsung: เปิด Auto Blocker คืนหลังตรวจเสร็จ"))
+    flags.append(DeviceFlag("info", "ปิด Developer options / USB debugging ก่อนคืนเครื่อง"))
+    order = {"high": 0, "warn": 1, "info": 2, "ok": 3}
+    return sorted(flags, key=lambda f: order[f.severity])

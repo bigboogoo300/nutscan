@@ -1,0 +1,11 @@
+__pycache__/
+data/
+reports/
+evidence/
+platform-tools/
+build/
+dist/
+*.spec
+# ไฟล์สำเร็จรูป (แจกผ่าน GitHub Releases แทน)
+*.zip
+nutscan-error.log

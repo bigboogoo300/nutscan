@@ -1,0 +1,152 @@
+# -*- coding: utf-8 -*-
+"""โหมดคำสั่ง: python run_nutscan.py --cli <คำสั่ง>"""
+
+import argparse
+import os
+import sys
+
+from . import actions
+from .adb import Adb, AdbError, download_platform_tools
+from .apkinfo import analyze_apk
+from .config import APP_NAME, APP_VERSION, LEVEL_DANGER, LEVEL_OK
+from .ioc import load_ioc, update_ioc
+from .reference import load_official, load_settings, record_baseline, record_official
+from .report import export_customer, export_technician
+from .scanner import scan_device
+
+SEV = {"high": "[!!]", "warn": "[! ]", "info": "[ i]", "ok": "[ok]"}
+
+
+def _pick_device(adb):
+    if adb.serial:
+        return
+    ready = [d for d in adb.devices() if d["state"] == "device"]
+    if not ready:
+        raise AdbError("ไม่พบมือถือที่พร้อมใช้งาน (ดูด้วยคำสั่ง devices)")
+    if len(ready) > 1:
+        raise AdbError("มีมือถือหลายเครื่อง ระบุด้วย -s SERIAL")
+    adb.serial = ready[0]["serial"]
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="run_nutscan.py --cli", description="%s %s — ตรวจมือถือ Android ผ่าน ADB"
+                                 % (APP_NAME, APP_VERSION))
+    ap.add_argument("-s", "--serial", help="เลือกเครื่อง (ดูจากคำสั่ง devices)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("devices", help="แสดงมือถือที่เชื่อมต่อ")
+    sub.add_parser("get-adb", help="ดาวน์โหลด ADB จาก Google")
+    sub.add_parser("update-ioc", help="อัปเดตฐานข้อมูล stalkerware")
+    p = sub.add_parser("pair", help="จับคู่ Wireless debugging")
+    p.add_argument("address")
+    p.add_argument("code")
+    p = sub.add_parser("connect", help="เชื่อมต่อผ่าน WiFi")
+    p.add_argument("address")
+    p = sub.add_parser("scan", help="สแกนเครื่อง")
+    p.add_argument("--no-deep", action="store_true", help="ไม่ดึง APK มาตรวจลายเซ็น/ไลบรารี")
+    p.add_argument("--all", action="store_true", help="แสดงแอปปกติด้วย")
+    p.add_argument("--report", action="store_true", help="บันทึกรายงานช่าง (HTML/CSV/JSON)")
+    p.add_argument("--customer", help="ออกใบผลตรวจลูกค้า ระบุชื่อลูกค้า")
+    p.add_argument("--customer-phone", default="")
+    p = sub.add_parser("record-official", help="บันทึกแอปทางการจากเครื่องสะอาด")
+    p.add_argument("package")
+    p.add_argument("name", help="ชื่อแอป เช่น \"K PLUS\"")
+    p.add_argument("--allow-non-store", action="store_true")
+    sub.add_parser("record-baseline", help="บันทึกรายการแอประบบของรุ่นนี้ (จากเครื่องสะอาด)")
+    p = sub.add_parser("apk-info", help="วิเคราะห์ไฟล์ APK ในคอม")
+    p.add_argument("files", nargs="+")
+    for name, h in (("uninstall", "ถอนการติดตั้ง"), ("disable", "ปิดใช้งาน"), ("stop", "หยุดแอป"),
+                    ("pull", "ดึง APK เก็บเป็นหลักฐาน"), ("vt", "ตรวจ hash กับ VirusTotal (ตั้ง VT_API_KEY)")):
+        sp = sub.add_parser(name, help=h)
+        sp.add_argument("package")
+    sub.add_parser("admin-settings", help="เปิดหน้าผู้ดูแลอุปกรณ์บนมือถือ")
+    sub.add_parser("finish", help="ปิด debugging บนมือถือ (จบงาน)")
+    a = ap.parse_args(argv)
+
+    try:
+        if a.cmd == "get-adb":
+            print("ADB อยู่ที่:", download_platform_tools(lambda x: print("\r  %d%%" % x, end="")))
+            return 0
+        if a.cmd == "update-ioc":
+            print("ได้ฐานข้อมูล %d แพ็กเกจ" % len(update_ioc()))
+            return 0
+        if a.cmd == "apk-info":
+            for f in a.files:
+                info = analyze_apk(f)
+                print("%s\n  ลายเซ็น: %s" % (f, ", ".join(info.schemes) or "-"))
+                for c in info.certs:
+                    print("  SHA-256: %s\n  ผู้เซ็น: %s%s" % (c.sha256, c.subject,
+                                                             ("\n  ⚠ " + c.weak_key_label) if c.weak_key_label else ""))
+                if info.hook_libs:
+                    print("  ⚠ ไลบรารี hook:", ", ".join(info.hook_libs))
+                for e in info.errors:
+                    print("  ⚠", e)
+            return 0
+
+        adb = Adb(serial=a.serial)
+        if a.cmd == "devices":
+            devs = adb.devices()
+            if not devs:
+                print("ไม่พบมือถือ — เปิด USB debugging แล้วเสียบสาย หรือใช้คำสั่ง pair/connect")
+            for d in devs:
+                print("%-28s %-14s %s" % (d["serial"], d["state"], d["model"]))
+            return 0
+        if a.cmd == "pair":
+            print(adb.pair(a.address, a.code))
+            return 0
+        if a.cmd == "connect":
+            print(adb.connect(a.address))
+            return 0
+
+        _pick_device(adb)
+        if a.cmd == "scan":
+            res = scan_device(adb, load_ioc(), load_official(), deep=not a.no_deep,
+                              progress=lambda p, m: print("  [%3d%%] %s" % (p, m)))
+            print("\nเครื่อง: %s %s  Android %s  แพตช์ %s" % (res.device["brand"], res.device["model"],
+                                                             res.device["android"], res.device["patch"]))
+            for f in res.flags:
+                print("%s %s" % (SEV[f.severity], f.text))
+            print()
+            for r in res.apps:
+                if not a.all and r.level == LEVEL_OK:
+                    continue
+                print("[%s] %s%s  (คะแนน %d, ติดตั้งจาก: %s)" % (
+                    r.level, r.package, (" — " + r.official_name) if r.official_name else "", r.score,
+                    r.installer_label))
+                for reason in r.reasons:
+                    print("    %s %s" % ("+%d" % reason.points if reason.points else " ·", reason.text))
+            counts = res.counts()
+            print("\nสรุป: " + "  ".join("%s %d" % kv for kv in counts.items()))
+            if a.report:
+                print("รายงานช่าง:", export_technician(res))
+            if a.customer:
+                print("ใบผลตรวจลูกค้า:", export_customer(res, {"name": a.customer, "phone": a.customer_phone},
+                                                          load_settings()))
+            if res.incomplete:
+                print("⚠ สแกนไม่ครบ — ต่อสายใหม่แล้วสแกนซ้ำ", file=sys.stderr)
+                return 3
+            return 1 if counts[LEVEL_DANGER] else 0
+        if a.cmd == "record-official":
+            print(record_official(adb, a.package, a.name, a.allow_non_store))
+        elif a.cmd == "record-baseline":
+            print(record_baseline(adb, adb.device_info()))
+        elif a.cmd == "uninstall":
+            print(actions.uninstall_app(adb, a.package))
+        elif a.cmd == "disable":
+            print(actions.disable_app(adb, a.package))
+        elif a.cmd == "stop":
+            print(actions.force_stop(adb, a.package))
+        elif a.cmd == "pull":
+            print(actions.pull_evidence(adb, a.package))
+        elif a.cmd == "vt":
+            key = os.environ.get("VT_API_KEY")
+            if not key:
+                raise AdbError("ตั้งค่าตัวแปร VT_API_KEY ก่อน (สมัครฟรีที่ virustotal.com)")
+            print(actions.virustotal_check(adb, a.package, key))
+        elif a.cmd == "admin-settings":
+            print(actions.open_device_admin_settings(adb))
+        elif a.cmd == "finish":
+            print(actions.finish_session(adb))
+        return 0
+    except AdbError as e:
+        print("ผิดพลาด:", e, file=sys.stderr)
+        return 2
