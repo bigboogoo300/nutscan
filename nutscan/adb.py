@@ -11,7 +11,7 @@ import zipfile
 import platform
 from pathlib import Path
 
-from .config import BASE_DIR, DATA_DIR, IS_WINDOWS, LOCAL_PT_DIR, PLATFORM_TOOLS_URL, USER_AGENT
+from .config import DATA_DIR, HOME_DIR, IS_WINDOWS, LOCAL_PT_DIR, PLATFORM_TOOLS_URL, USER_AGENT
 
 
 class AdbError(Exception):
@@ -70,11 +70,11 @@ def download_platform_tools(progress=None):
             if progress and total:
                 progress(done * 100 // total)
     with zipfile.ZipFile(zip_path) as z:
-        base = str(BASE_DIR.resolve())
+        base = str(HOME_DIR.resolve())
         for member in z.namelist():
-            if not str((BASE_DIR / member).resolve()).startswith(base):
+            if not str((HOME_DIR / member).resolve()).startswith(base):
                 raise AdbError("ไฟล์ zip ไม่ถูกต้อง")
-        z.extractall(BASE_DIR)
+        z.extractall(HOME_DIR)
     zip_path.unlink()
     if not IS_WINDOWS:
         for f in LOCAL_PT_DIR.iterdir():

@@ -9,6 +9,7 @@ from . import actions
 from .adb import Adb, AdbError, download_platform_tools
 from .apkinfo import analyze_apk
 from .config import APP_NAME, APP_VERSION, LEVEL_DANGER, LEVEL_OK
+from .errors import friendly_error
 from .ioc import load_ioc, update_ioc
 from .reference import load_official, load_settings, record_baseline, record_official
 from .report import export_customer, export_technician
@@ -147,6 +148,6 @@ def main(argv):
         elif a.cmd == "finish":
             print(actions.finish_session(adb))
         return 0
-    except AdbError as e:
-        print("ผิดพลาด:", e, file=sys.stderr)
+    except (AdbError, OSError, ValueError) as e:   # รวมอินเทอร์เน็ตใช้ไม่ได้ / ไฟล์ / ข้อมูลเสีย
+        print("ผิดพลาด:", friendly_error(e), file=sys.stderr)
         return 2

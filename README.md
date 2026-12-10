@@ -35,7 +35,17 @@ NutScan รันบนคอมของร้าน แล้วต่อม�
 - แอประบบไม่ตรงกับเครื่องสะอาดรุ่นเดียวกัน (มัลแวร์ในเฟิร์มแวร์ เช่น Triada)
 - ข้อเตือนให้เปิด Auto Blocker คืนเมื่อเป็น Samsung
 
-## ติดตั้งและเปิดใช้
+## ติดตั้งแบบง่าย (แนะนำ)
+ดับเบิลคลิก **`NutScan-Setup.exe`** → ถัดไป → ติดตั้ง → เสร็จ ใช้งานได้ทันที ไม่ต้องลง Python
+- ติดตั้งที่ `%LOCALAPPDATA%\Programs\NutScan` ไม่ต้องใช้สิทธิ์ admin
+- มีไอคอนบนหน้าจอหลัก และเมนู Start (NutScan / รายงานและใบผลตรวจ / ถอนการติดตั้ง)
+- ติดตั้งเวอร์ชันใหม่ทับได้เลย ข้อมูลร้าน รายงาน และ ADB ที่ดาวน์โหลดไว้ไม่หาย
+- ถอนการติดตั้งแล้วยังเก็บข้อมูลร้าน/รายงาน/หลักฐานไว้ (ลบเองได้)
+- ถ้า Windows ขึ้น "Windows protected your PC" ให้กด More info → Run anyway (ยังไม่มีลายเซ็นดิจิทัล)
+
+สร้างตัวติดตั้งใหม่ (บน Linux): `launcher/build_portable.sh` → ได้ `dist/NutScan-Setup.exe` และ `dist/NutScan-Windows.zip`
+
+## ติดตั้งจากโค้ด (สำหรับนักพัฒนา)
 1. ติดตั้ง Python 3.8 ขึ้นไปจาก [python.org](https://www.python.org/downloads/) (ติ๊ก "Add python.exe to PATH")
    ไม่ต้องติดตั้งไลบรารีเพิ่ม
 2. Windows: ดับเบิลคลิก `run_windows.bat` · Mac/Linux: `python3 run_nutscan.py`
