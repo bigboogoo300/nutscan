@@ -6,19 +6,42 @@ import re
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 import webbrowser
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 
 from . import actions
 from .adb import Adb, AdbError, download_platform_tools
-from .errors import friendly_error
 from .config import (APP_NAME, APP_VERSION, IS_WINDOWS, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER,
                      LEVEL_SUSPECT)
+from .errors import friendly_error
 from .ioc import load_ioc, update_ioc
 from .reference import load_official, load_settings, record_baseline, record_official, save_settings
 from .report import export_customer, export_technician
 from .scanner import deep_check
+
+# --------------------------------------------------------------------------- #
+#  สีและตัวอักษร
+# --------------------------------------------------------------------------- #
+BRAND = "#0b6e4f"
+BRAND_DARK = "#0a4f3a"
+BRAND_SOFT = "#e3f2ec"
+BG = "#f2f4f7"
+CARD = "#ffffff"
+LINE = "#dde3ea"
+INK = "#1f2933"
+MUTED = "#66727f"
+
+LEVEL_STYLE = {   # สีตัวอักษร, สีพื้นการ์ด, สีพื้นแถวในตาราง
+    LEVEL_DANGER: ("#c62828", "#fdecec", "#fde4e4"),
+    LEVEL_HIGH: ("#d84315", "#fff1e8", "#ffeadd"),
+    LEVEL_SUSPECT: ("#9a6b00", "#fff8e1", "#fff6d6"),
+    LEVEL_OK: ("#2e7d32", "#ecf7ee", "#ffffff"),
+}
+FLAG_STYLE = {"high": ("⚠", "#c62828"), "warn": ("!", "#d84315"), "info": ("•", MUTED), "ok": ("✓", "#2e7d32")}
+
+STEPS = ("เชื่อมต่อมือถือ", "สแกน", "จัดการแอป", "ใบผลตรวจ & จบงาน")
 
 CONNECT_HELP = """วิธีเชื่อมต่อมือถือ
 
@@ -33,7 +56,7 @@ OPPO/realme: อาจต้องเปิด "Disable permission monitoring"
 
 แบบ WiFi (Android 11+, WiFi วงเดียวกัน)
 1) เปิด "การแก้จุดบกพร่องแบบไร้สาย" > "จับคู่อุปกรณ์ด้วยรหัส"
-2) ใส่ IP:พอร์ต + รหัส 6 หลัก ในช่อง "จับคู่" แล้วกดจับคู่
+2) กด "เชื่อมต่อผ่าน WiFi" ในโปรแกรม ใส่ IP:พอร์ต + รหัส 6 หลัก แล้วกดจับคู่
 3) ใส่ IP:พอร์ต จากหน้าหลักของการแก้จุดบกพร่องแบบไร้สาย
    (คนละพอร์ตกับตอนจับคู่) ในช่อง "เชื่อมต่อ" แล้วกดเชื่อมต่อ"""
 
@@ -49,7 +72,7 @@ A — รับเครื่อง (ก่อนแตะอะไร)
 B — เชื่อมต่อ ADB (ปุ่ม 'วิธีเชื่อมต่อ')
 
 C — สแกน แล้วดูตามลำดับ
-• ธงระดับเครื่อง (กรอบบน) • แอประดับ อันตราย/เสี่ยงสูง
+• กรอบ "สถานะเครื่อง" • การ์ด อันตราย/เสี่ยงสูง (กดเพื่อกรองตาราง)
 • แอปที่ติดตั้งใกล้เวลาที่ลูกค้าเล่า = ผู้ต้องสงสัยอันดับแรก
 • แอปธนาคารที่ไม่ได้ลงจาก Play Store หรือลายเซ็นไม่ตรง = ตัวดัดแปลง
 
@@ -60,6 +83,46 @@ D — กำจัดและคืนเครื่อง
 • แอปธนาคารถูกดัดแปลง → ลบแล้วลงใหม่จาก Play Store เท่านั้น
 • แอประบบแปลกปลอม (เฟิร์มแวร์) → รีเซ็ตไม่หาย ต้องแฟลชรอมทางการ
 • สแกนซ้ำ → ออกใบผลตรวจ → กด 'จบงาน' (ปิด debugging)"""
+
+
+def _pick_font_family(root):
+    available = set(tkfont.families(root))
+    for fam in ("Leelawadee UI", "Leelawadee", "Noto Sans Thai UI", "Noto Sans Thai", "Sarabun", "Loma",
+                "Garuda", "Tahoma"):
+        if fam in available:
+            return fam
+    return tkfont.nametofont("TkDefaultFont").actual("family")
+
+
+class ToolTip:
+    """คำอธิบายสั้นๆ เมื่อชี้เมาส์ค้างบนปุ่ม"""
+
+    def __init__(self, widget, text, font):
+        self.widget, self.text, self.font, self.tip, self.job = widget, text, font, None, None
+        widget.bind("<Enter>", self._schedule, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+
+    def _schedule(self, _e=None):
+        self._hide()
+        self.job = self.widget.after(550, self._show)
+
+    def _show(self):
+        x = self.widget.winfo_rootx() + 8
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+        self.tip = tk.Toplevel(self.widget)
+        self.tip.wm_overrideredirect(True)
+        self.tip.wm_geometry("+%d+%d" % (x, y))
+        tk.Label(self.tip, text=self.text, font=self.font, bg="#263238", fg="white", padx=10, pady=6,
+                 justify="left", wraplength=340).pack()
+
+    def _hide(self, _e=None):
+        if self.job:
+            self.widget.after_cancel(self.job)
+            self.job = None
+        if self.tip:
+            self.tip.destroy()
+            self.tip = None
 
 
 class NutScanApp:
@@ -73,132 +136,447 @@ class NutScanApp:
         self.log_actions = actions.ActionLog()
         self.vt_key = os.environ.get("VT_API_KEY", "")
         self.busy = False
+        self.level_filter = None
+        self.reported = False
+        self.app_buttons = []
+        self.result_buttons = []
+        self._setup_style()
         self._build()
         self.log("%s %s — คัดกรองเบื้องต้น ผลไม่เจอไม่ได้แปลว่าปลอดภัย 100%%" % (APP_NAME, APP_VERSION))
         self.log("แอปทางการที่บันทึกไว้: %d แอป" % len(self.official))
+        self._update_state()
         if self.adb.path:
             root.after(300, self.refresh_devices)
         else:
             self.log("ยังไม่พบ ADB — กดปุ่ม 'ดาวน์โหลด ADB'")
 
     # ------------------------------------------------------------------ #
+    #  สไตล์
+    # ------------------------------------------------------------------ #
+    def _setup_style(self):
+        r = self.root
+        fam = _pick_font_family(r)
+        self.f_base = (fam, 10)
+        self.f_small = (fam, 9)
+        self.f_bold = (fam, 10, "bold")
+        self.f_h = (fam, 11, "bold")
+        self.f_title = (fam, 17, "bold")
+        self.f_num = (fam, 22, "bold")
+        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont"):
+            try:
+                tkfont.nametofont(name).configure(family=fam, size=10)
+            except tk.TclError:
+                pass
+        r.configure(bg=BG)
+        s = ttk.Style(r)
+        s.theme_use("clam")   # clam ให้เปลี่ยนสีปุ่ม/ตารางได้ทั้ง Windows และ Linux
+        s.configure(".", font=self.f_base, background=BG, foreground=INK)
+        s.configure("TFrame", background=BG)
+        s.configure("Card.TFrame", background=CARD)
+        s.configure("TLabel", background=BG, foreground=INK)
+        s.configure("Card.TLabel", background=CARD)
+        s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=self.f_small)
+        s.configure("H.TLabel", background=CARD, font=self.f_h)
+        s.configure("TButton", padding=(9, 5), background="#e9edf2", bordercolor=LINE, lightcolor="#e9edf2",
+                    darkcolor="#e9edf2", focuscolor="#e9edf2", relief="flat")
+        s.map("TButton", background=[("disabled", "#f1f3f5"), ("pressed", "#d5dbe2"), ("active", "#dde3e9")],
+              foreground=[("disabled", "#a6adb4")])
+        for name, bg, fg, act in (("Accent", BRAND, "white", BRAND_DARK), ("Danger", "#fdecec", "#b71c1c", "#f8d3d3"),
+                                  ("Soft", BRAND_SOFT, BRAND_DARK, "#cfe8dd")):
+            s.configure(name + ".TButton", background=bg, foreground=fg, lightcolor=bg, darkcolor=bg,
+                        bordercolor=bg, focuscolor=bg, font=self.f_bold)
+            s.map(name + ".TButton", background=[("disabled", "#eef0f2"), ("pressed", act), ("active", act)],
+                  foreground=[("disabled", "#a6adb4")])
+        s.configure("Big.Accent.TButton", padding=(18, 8), font=(self.f_h[0], 12, "bold"))
+        s.configure("Header.TButton", background=BRAND_DARK, foreground="white", lightcolor=BRAND_DARK,
+                    darkcolor=BRAND_DARK, bordercolor=BRAND_DARK, focuscolor=BRAND_DARK, padding=(10, 4))
+        s.map("Header.TButton", background=[("active", "#0d5f46"), ("pressed", "#083d2d")])
+        s.configure("Link.TButton", background=CARD, foreground=BRAND, lightcolor=CARD, darkcolor=CARD,
+                    bordercolor=CARD, focuscolor=CARD, padding=(2, 2))
+        s.map("Link.TButton", background=[("active", CARD)], foreground=[("active", BRAND_DARK)])
+        s.configure("TMenubutton", padding=(10, 5), background="#e9edf2", bordercolor="#e9edf2",
+                    lightcolor="#e9edf2", darkcolor="#e9edf2", arrowcolor=INK, relief="flat", font=self.f_bold)
+        s.map("TMenubutton", background=[("active", "#dde3e9"), ("pressed", "#d5dbe2")])
+        s.configure("Card.TCheckbutton", background=CARD)
+        s.map("Card.TCheckbutton", background=[("active", CARD)])
+        s.configure("TCheckbutton", background=BG)
+        s.map("TCheckbutton", background=[("active", BG)])
+        s.configure("Brand.Horizontal.TProgressbar", background=BRAND, troughcolor="#e3e8ed", bordercolor="#e3e8ed",
+                    lightcolor=BRAND, darkcolor=BRAND)
+        s.configure("Treeview", rowheight=30, background=CARD, fieldbackground=CARD, bordercolor=LINE,
+                    font=self.f_base)
+        s.map("Treeview", background=[("selected", "#cfe3f7")], foreground=[("selected", INK)])
+        s.configure("Treeview.Heading", font=self.f_bold, background="#eef2f6", foreground=MUTED, relief="flat",
+                    padding=(6, 6))
+        s.map("Treeview.Heading", background=[("active", "#e3e9ef")])
+        s.configure("TEntry", padding=(6, 4), fieldbackground="white", bordercolor=LINE)
+        s.configure("TCombobox", padding=(6, 4), fieldbackground="white", bordercolor=LINE)
+
+    def _card(self, parent, title=None, **pack):
+        outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+        outer.pack(**pack)
+        body = tk.Frame(outer, bg=CARD)
+        body.pack(fill="both", expand=True, padx=12, pady=8)
+        if title:
+            ttk.Label(body, text=title, style="H.TLabel").pack(anchor="w", pady=(0, 4))
+        return body
+
+    def _btn(self, parent, text, cmd, style="TButton", tip=None, kind=None, **pack):
+        b = ttk.Button(parent, text=text, command=cmd, style=style)
+        b.pack(**pack)
+        if tip:
+            ToolTip(b, tip, self.f_small)
+        if kind == "app":
+            self.app_buttons.append(b)
+        elif kind == "result":
+            self.result_buttons.append(b)
+        return b
+
+    # ------------------------------------------------------------------ #
+    #  หน้าจอ
+    # ------------------------------------------------------------------ #
     def _build(self):
         r = self.root
         r.title("%s %s — ตรวจแอปดูดเงิน/มัลแวร์บนมือถือ Android" % (APP_NAME, APP_VERSION))
-        r.geometry("1220x840")
-        r.minsize(980, 680)
-        try:
-            ttk.Style().theme_use("vista" if IS_WINDOWS else "clam")
-        except tk.TclError:
-            pass
+        sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
+        w, h = min(1320, sw - 40), min(820, sh - 80)
+        r.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 3)))
+        r.minsize(min(1080, sw - 40), min(640, sh - 80))
+        if IS_WINDOWS and sw <= 1600:
+            try:
+                r.state("zoomed")   # จอร้านส่วนใหญ่ 1366×768 — เปิดเต็มจอให้เลย
+            except tk.TclError:
+                pass
         self.status_var = tk.StringVar(value="พร้อม")
         self.progress_var = tk.IntVar(value=0)
+        self._build_header()
+        self._build_steps()
+        self._build_footer()
+        body = ttk.Frame(r)
+        body.pack(fill="both", expand=True, padx=12, pady=(4, 6))
+        left = ttk.Frame(body, width=330)
+        left.pack(side="left", fill="y")
+        left.pack_propagate(False)
+        right = ttk.Frame(body)
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        self._build_left(left)
+        self._build_right(right)
+        r.bind("<F5>", lambda e: self.do_scan())
 
-        # ---- ส่วนล่าง (วางก่อนเพื่อไม่ให้ถูกดันตกจอ) ----
-        ttk.Label(r, textvariable=self.status_var, anchor="w").pack(side="bottom", fill="x", padx=10, pady=(2, 6))
-        self.logbox = tk.Text(r, height=5, state="disabled", background="#1e1e1e", foreground="#d4d4d4",
-                              padx=6, pady=4, font="TkDefaultFont")
-        self.logbox.pack(side="bottom", fill="x", padx=10)
-        self._build_actions()
+    def _build_header(self):
+        h = tk.Frame(self.root, bg=BRAND, height=56)
+        h.pack(fill="x")
+        logo = tk.Canvas(h, width=40, height=40, bg=BRAND, highlightthickness=0)
+        logo.pack(side="left", padx=(16, 10), pady=8)
+        logo.create_rectangle(2, 2, 38, 38, fill="white", outline="white")
+        logo.create_text(20, 21, text="N", fill=BRAND, font=(self.f_title[0], 20, "bold"))
+        titles = tk.Frame(h, bg=BRAND)
+        titles.pack(side="left")
+        tk.Label(titles, text="NutScan", font=self.f_title, bg=BRAND, fg="white").pack(anchor="w")
+        tk.Label(titles, text="ตรวจแอปดูดเงินและมัลแวร์บนมือถือ Android", font=self.f_small, bg=BRAND,
+                 fg="#cfe8dd").pack(anchor="w")
+        self._btn(h, "ตั้งค่าร้าน", self.edit_settings, "Header.TButton", side="right", padx=(4, 16))
+        self._btn(h, "ขั้นตอนช่าง", lambda: self.info_window("ขั้นตอนช่าง", STEPS_HELP), "Header.TButton",
+                  side="right", padx=4)
+        self.shop_label = tk.Label(h, text="", font=self.f_base, bg=BRAND, fg="#e8f5ef")
+        self.shop_label.pack(side="right", padx=12)
+        self._refresh_shop_label()
 
-        # ---- 1. เชื่อมต่อ ----
-        f1 = ttk.LabelFrame(r, text=" 1. เชื่อมต่อมือถือ ")
-        f1.pack(fill="x", padx=10, pady=(8, 4))
-        row = ttk.Frame(f1)
-        row.pack(fill="x", padx=8, pady=4)
-        ttk.Label(row, text="มือถือ:").pack(side="left")
+    def _build_steps(self):
+        bar = ttk.Frame(self.root)
+        bar.pack(fill="x", padx=12, pady=(8, 2))
+        self.step_labels = []
+        for i, name in enumerate(STEPS):
+            lbl = tk.Label(bar, text="  %d  %s  " % (i + 1, name), font=self.f_bold, padx=10, pady=5)
+            lbl.pack(side="left")
+            self.step_labels.append(lbl)
+            if i < len(STEPS) - 1:
+                tk.Label(bar, text="›", font=self.f_h, bg=BG, fg="#a6adb4").pack(side="left", padx=6)
+        self.hint_var = tk.StringVar()
+        ttk.Label(bar, textvariable=self.hint_var, foreground=MUTED).pack(side="right")
+
+    def _build_left(self, left):
+        # ---- มือถือ ----
+        c = self._card(left, "มือถือ", fill="x")
+        st = tk.Frame(c, bg=CARD)
+        st.pack(fill="x", pady=(0, 4))
+        self.dot = tk.Canvas(st, width=12, height=12, bg=CARD, highlightthickness=0)
+        self.dot.pack(side="left", padx=(0, 6))
+        self.dot_item = self.dot.create_oval(1, 1, 11, 11, fill="#b0b7be", outline="")
+        self.conn_var = tk.StringVar(value="ยังไม่ได้เชื่อมต่อ")
+        ttk.Label(st, textvariable=self.conn_var, style="Card.TLabel", font=self.f_bold).pack(side="left")
         self.device_var = tk.StringVar()
-        self.device_cb = ttk.Combobox(row, textvariable=self.device_var, width=46, state="readonly")
-        self.device_cb.pack(side="left", padx=6)
-        ttk.Button(row, text="รีเฟรช", command=self.refresh_devices).pack(side="left")
-        ttk.Button(row, text="วิธีเชื่อมต่อ", command=lambda: self.info_window("วิธีเชื่อมต่อ", CONNECT_HELP)).pack(
-            side="left", padx=4)
-        ttk.Button(row, text="ขั้นตอนช่าง", command=lambda: self.info_window("ขั้นตอนช่าง", STEPS_HELP)).pack(
-            side="left")
-        ttk.Button(row, text="ตั้งค่าร้าน", command=self.edit_settings).pack(side="right")
-        ttk.Button(row, text="ดาวน์โหลด ADB", command=self.get_adb).pack(side="right", padx=4)
+        self.device_cb = ttk.Combobox(c, textvariable=self.device_var, state="readonly")
+        self.device_cb.pack(fill="x", pady=(0, 4))
+        self.device_cb.bind("<<ComboboxSelected>>", lambda e: self._update_state())
+        row = tk.Frame(c, bg=CARD)
+        row.pack(fill="x")
+        self._btn(row, "รีเฟรช", self.refresh_devices, tip="ค้นหามือถือที่เสียบสายหรือเชื่อมต่อ WiFi อยู่",
+                  side="left")
+        self._btn(row, "วิธีเชื่อมต่อ", lambda: self.info_window("วิธีเชื่อมต่อ", CONNECT_HELP), side="left", padx=6)
+        self.adb_btn = ttk.Button(c, text="⬇ ดาวน์โหลด ADB (ครั้งแรกครั้งเดียว)", command=self.get_adb,
+                                  style="Soft.TButton")
+        ToolTip(self.adb_btn, "โหลดโปรแกรม ADB จาก Google ประมาณ 7–15 MB ใช้สั่งงานมือถือ", self.f_small)
+        self.wifi_btn = self._btn(row, "▸ WiFi", self._toggle_wifi, "Link.TButton",
+                                  tip="เชื่อมต่อแบบไร้สาย (Android 11 ขึ้นไป)", side="right")
+        self.wifi_box = tk.Frame(c, bg=CARD)
+        for lbl, attr, width in (("จับคู่ IP:พอร์ต", "pair_addr", 16), ("รหัส 6 หลัก", "pair_code", 8)):
+            fr = tk.Frame(self.wifi_box, bg=CARD)
+            fr.pack(fill="x", pady=2)
+            ttk.Label(fr, text=lbl, style="Muted.TLabel", width=13).pack(side="left")
+            e = ttk.Entry(fr, width=width)
+            e.pack(side="left", fill="x", expand=True)
+            setattr(self, attr, e)
+        self._btn(self.wifi_box, "จับคู่", self.do_pair, anchor="e", pady=(2, 6))
+        fr = tk.Frame(self.wifi_box, bg=CARD)
+        fr.pack(fill="x", pady=2)
+        ttk.Label(fr, text="เชื่อมต่อ IP:พอร์ต", style="Muted.TLabel", width=13).pack(side="left")
+        self.conn_addr = ttk.Entry(fr)
+        self.conn_addr.pack(side="left", fill="x", expand=True)
+        self._btn(self.wifi_box, "เชื่อมต่อ", self.do_connect, anchor="e", pady=(2, 0))
 
-        row2 = ttk.Frame(f1)
-        row2.pack(fill="x", padx=8, pady=(0, 6))
-        ttk.Label(row2, text="WiFi — จับคู่ IP:พอร์ต").pack(side="left")
-        self.pair_addr = ttk.Entry(row2, width=20)
-        self.pair_addr.pack(side="left", padx=4)
-        ttk.Label(row2, text="รหัส").pack(side="left")
-        self.pair_code = ttk.Entry(row2, width=8)
-        self.pair_code.pack(side="left", padx=4)
-        ttk.Button(row2, text="จับคู่", command=self.do_pair).pack(side="left", padx=(0, 16))
-        ttk.Label(row2, text="เชื่อมต่อ IP:พอร์ต").pack(side="left")
-        self.conn_addr = ttk.Entry(row2, width=20)
-        self.conn_addr.pack(side="left", padx=4)
-        ttk.Button(row2, text="เชื่อมต่อ", command=self.do_connect).pack(side="left")
-
-        # ---- 2. สแกน ----
-        f2 = ttk.LabelFrame(r, text=" 2. สแกน ")
-        f2.pack(fill="both", expand=True, padx=10, pady=4)
-        bar = ttk.Frame(f2)
-        bar.pack(fill="x", padx=8, pady=4)
+        # ---- สแกน ----
+        c = self._card(left, "สแกน", fill="x", pady=(8, 0))
+        self.scan_btn = self._btn(c, "▶  เริ่มสแกน", self.do_scan, "Big.Accent.TButton",
+                                  tip="สแกนแอปทั้งหมดในมือถือ (ปุ่มลัด F5)", fill="x")
         self.deep_var = tk.BooleanVar(value=True)
+        cb = ttk.Checkbutton(c, text="ตรวจเชิงลึก (ดึง APK ตรวจลายเซ็น)", variable=self.deep_var,
+                             style="Card.TCheckbutton")
+        cb.pack(anchor="w", pady=(6, 0))
+        ToolTip(cb, "ดึงไฟล์แอปที่น่าสงสัยมาตรวจลายเซ็นและไลบรารี hook — แนะนำให้เปิดไว้", self.f_small)
+        ttk.Progressbar(c, variable=self.progress_var, maximum=100, style="Brand.Horizontal.TProgressbar").pack(
+            fill="x", pady=(6, 2))
+        ttk.Label(c, textvariable=self.status_var, style="Muted.TLabel", wraplength=290).pack(anchor="w")
+
+        # ---- สถานะเครื่อง ----
+        c = self._card(left, "สถานะเครื่อง", fill="both", expand=True, pady=(8, 0))
+        self.flagbox = tk.Text(c, wrap="word", bd=0, highlightthickness=0, bg=CARD, font=self.f_small, height=6, cursor="arrow",
+                               padx=0, pady=0, spacing1=2, spacing3=4)
+        self.flagbox.pack(fill="both", expand=True)
+        for sev, (_icon, color) in FLAG_STYLE.items():
+            self.flagbox.tag_configure(sev, foreground=color, lmargin2=16)
+        self._set_text(self.flagbox, [("ยังไม่ได้สแกน", "info")])
+
+    def _build_right(self, right):
+        # ---- การ์ดสรุป ----
+        tiles = ttk.Frame(right)
+        tiles.pack(fill="x")
+        self.tiles = {}
+        for i, level in enumerate((LEVEL_DANGER, LEVEL_HIGH, LEVEL_SUSPECT, LEVEL_OK)):
+            fg, soft, _row = LEVEL_STYLE[level]
+            t = tk.Frame(tiles, bg=soft, highlightthickness=2, highlightbackground=soft, cursor="hand2")
+            t.pack(side="left", fill="x", expand=True, padx=(0 if i == 0 else 8, 0))
+            num = tk.Label(t, text="–", font=self.f_num, bg=soft, fg=fg)
+            num.pack(side="left", padx=(14, 8), pady=8)
+            lab = tk.Label(t, text=level, font=self.f_bold, bg=soft, fg=fg)
+            lab.pack(side="left", pady=8)
+            for w in (t, num, lab):
+                w.bind("<Button-1>", lambda e, lv=level: self._toggle_level(lv))
+            self.tiles[level] = (t, num, soft, fg)
+
+        # ---- แถบค้นหา ----
+        tb = ttk.Frame(right)
+        tb.pack(fill="x", pady=(10, 6))
+        ttk.Label(tb, text="ค้นหาแอป").pack(side="left")
+        self.search_var = tk.StringVar()
+        se = ttk.Entry(tb, textvariable=self.search_var, width=28)
+        se.pack(side="left", padx=(6, 12))
+        self.search_var.trace_add("write", lambda *_: self.fill_tree())
         self.only_risky = tk.BooleanVar(value=True)
-        self.summary_var = tk.StringVar(value="ยังไม่ได้สแกน")
-        ttk.Button(bar, text="▶ เริ่มสแกน", command=self.do_scan).pack(side="left")
-        ttk.Checkbutton(bar, text="ตรวจเชิงลึก (ดึง APK ตรวจลายเซ็น)", variable=self.deep_var).pack(side="left", padx=6)
-        ttk.Checkbutton(bar, text="เฉพาะแอปที่น่าสงสัย", variable=self.only_risky,
+        ttk.Checkbutton(tb, text="แสดงเฉพาะแอปที่น่าสงสัย", variable=self.only_risky,
                         command=self.fill_tree).pack(side="left")
-        ttk.Button(bar, text="อัปเดตฐานข้อมูล", command=self.do_update_ioc).pack(side="left", padx=6)
-        ttk.Progressbar(bar, variable=self.progress_var, maximum=100, length=150).pack(side="left", padx=6)
-        ttk.Label(bar, textvariable=self.summary_var, font=("", 10, "bold")).pack(side="left", padx=6)
+        self.filter_var = tk.StringVar()
+        ttk.Label(tb, textvariable=self.filter_var, foreground=BRAND).pack(side="right")
 
-        self.flagbox = tk.Text(f2, height=5, state="disabled", wrap="word", padx=6, pady=3,
-                               font="TkDefaultFont", background="#fafafa")
-        for tag, color in (("high", "#c62828"), ("warn", "#e65100"), ("info", "#455a64"), ("ok", "#2e7d32")):
-            self.flagbox.tag_configure(tag, foreground=color)
-        self.flagbox.pack(fill="x", padx=8, pady=(0, 4))
+        # ---- ปุ่มจัดการ (วางก่อนตารางเพื่อให้อยู่ล่างเสมอ) ----
+        self._build_actions(right)
 
-        pane = ttk.PanedWindow(f2, orient="horizontal")
-        pane.pack(fill="both", expand=True, padx=8, pady=(0, 6))
-        tf = ttk.Frame(pane)
+        # ---- ตาราง + รายละเอียด ----
+        pane = ttk.PanedWindow(right, orient="horizontal")
+        pane.pack(fill="both", expand=True)
+        tf = tk.Frame(pane, bg=CARD, highlightthickness=1, highlightbackground=LINE)
         cols = ("ระดับ", "คะแนน", "แอป", "ติดตั้งจาก", "เหตุผลหลัก")
-        self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="browse", height=8)
-        for c, w in zip(cols, (75, 62, 250, 150, 330)):
-            self.tree.heading(c, text=c)
-            self.tree.column(c, width=w, anchor="w", stretch=(c == "เหตุผลหลัก"))
-        self.tree.tag_configure(LEVEL_DANGER, background="#ffcdd2")
-        self.tree.tag_configure(LEVEL_HIGH, background="#ffe0b2")
-        self.tree.tag_configure(LEVEL_SUSPECT, background="#fff9c4")
+        self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="browse")
+        for c, w, anchor in zip(cols, (80, 70, 230, 140, 300), ("w", "center", "w", "w", "w")):
+            self.tree.heading(c, text=c, anchor=anchor)
+            self.tree.column(c, width=w, minwidth=50, anchor=anchor, stretch=(c in ("แอป", "เหตุผลหลัก")))
+        for level, (fg, _soft, row) in LEVEL_STYLE.items():
+            self.tree.tag_configure(level, background=row, foreground=fg if level != LEVEL_OK else INK)
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         pane.add(tf, weight=3)
-        self.detail = tk.Text(pane, wrap="word", width=42, height=8, state="disabled", padx=8, pady=6,
-                              font="TkDefaultFont")
-        pane.add(self.detail, weight=2)
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self.show_detail())
+        df = tk.Frame(pane, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+        self.detail = tk.Text(df, wrap="word", width=40, bd=0, highlightthickness=0, bg=CARD, padx=14, pady=12, font=self.f_base,
+                              cursor="arrow", spacing1=1, spacing3=3)
+        self.detail.pack(fill="both", expand=True)
+        self.detail.tag_configure("title", font=self.f_h)
+        self.detail.tag_configure("muted", foreground=MUTED, font=self.f_small)
+        self.detail.tag_configure("head", font=self.f_bold, spacing1=10)
+        self.detail.tag_configure("mono", font=("Courier New", 9), foreground=MUTED)
+        for level, (fg, soft, _row) in LEVEL_STYLE.items():
+            self.detail.tag_configure("lv_" + level, foreground=fg, background=soft, font=self.f_bold)
+        self.detail.tag_configure("pts", foreground="#b71c1c", font=self.f_bold)
+        self.detail.tag_configure("note", foreground=MUTED)
+        self.detail.tag_configure("reason", lmargin1=0, lmargin2=30)
+        pane.add(df, weight=2)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: (self.show_detail(), self._update_state()))
         self.tree.bind("<Double-1>", lambda e: self._search_app())
+        self._show_placeholder()
 
-    def _build_actions(self):
-        f3 = ttk.LabelFrame(self.root, text=" 3. จัดการ ")
-        f3.pack(side="bottom", fill="x", padx=10, pady=4)
-        rows = [
-            [("🗑 ถอนการติดตั้ง", self.act_uninstall), ("⏸ ปิดใช้งาน", self.act_disable),
-             ("■ หยุดแอป", lambda: self.app_action(actions.force_stop, "หยุดแอป")),
-             ("🔒 ถอนสิทธิ์อันตราย", self.act_revoke),
-             ("📱 ข้อมูลแอปบนมือถือ", lambda: self.app_action(actions.open_app_info, None)),
-             ("🛡 หน้าผู้ดูแลอุปกรณ์", lambda: self.device_action(actions.open_device_admin_settings)),
-             ("♿ หน้า Accessibility", lambda: self.device_action(actions.open_accessibility_settings))],
-            [("🔬 ตรวจเชิงลึกแอปนี้", self.act_deep), ("🔎 VirusTotal", self.act_vt),
-             ("💾 ดึง APK เก็บหลักฐาน", lambda: self.app_action(actions.pull_evidence, "ดึง APK เป็นหลักฐาน")),
-             ("⭐ บันทึกเป็นแอปทางการ", self.act_record_official),
-             ("📋 บันทึกแอประบบของรุ่นนี้", self.act_record_baseline)],
-            [("📄 รายงานช่าง", self.act_tech_report), ("🧾 ใบผลตรวจลูกค้า", self.act_customer_report)],
-        ]
-        for i, items in enumerate(rows):
-            fr = ttk.Frame(f3)
-            fr.pack(fill="x", padx=8, pady=(4 if i == 0 else 0, 4))
-            for text, cmd in items:
-                ttk.Button(fr, text=text, command=cmd).pack(side="left", padx=2)
-            if i == 2:
-                ttk.Button(fr, text="⏻ จบงาน (ปิด debugging)", command=self.act_finish).pack(side="right", padx=2)
+    def _build_actions(self, right):
+        bar = tk.Frame(right, bg=CARD, highlightthickness=1, highlightbackground=LINE)
+        bar.pack(side="bottom", fill="x", pady=(8, 0))
+        inner = tk.Frame(bar, bg=CARD)
+        inner.pack(fill="x", padx=10, pady=8)
+
+        g1 = tk.Frame(inner, bg=CARD)
+        g1.pack(fill="x")
+        more = ttk.Menubutton(g1, text="เพิ่มเติม")
+        more.pack(side="right")        # จองที่ให้เมนูก่อน ปุ่มอื่นจะไม่ดันจนหาย
+        m = tk.Menu(more, tearoff=False, font=self.f_base)
+        m.add_command(label="■ หยุดแอป", command=lambda: self.app_action(actions.force_stop, "หยุดแอป"))
+        m.add_command(label="🔎 ตรวจกับ VirusTotal", command=self.act_vt)
+        m.add_command(label="📱 เปิดหน้าข้อมูลแอปบนมือถือ",
+                      command=lambda: self.app_action(actions.open_app_info, None))
+        m.add_separator()
+        m.add_command(label="🛡 เปิดหน้าผู้ดูแลอุปกรณ์บนมือถือ",
+                      command=lambda: self.device_action(actions.open_device_admin_settings))
+        m.add_command(label="♿ เปิดหน้า Accessibility บนมือถือ",
+                      command=lambda: self.device_action(actions.open_accessibility_settings))
+        m.add_separator()
+        m.add_command(label="⭐ บันทึกเป็นแอปทางการ (จากเครื่องสะอาด)", command=self.act_record_official)
+        m.add_command(label="📋 บันทึกแอประบบของรุ่นนี้ (จากเครื่องสะอาด)", command=self.act_record_baseline)
+        m.add_separator()
+        m.add_command(label="🔄 อัปเดตฐานข้อมูลแอปแอบติดตาม", command=self.do_update_ioc)
+        more["menu"] = m
+        self.more_menu = m
+        ttk.Label(g1, text="แอปที่เลือก", style="Muted.TLabel").pack(side="left", padx=(0, 8))
+        self._btn(g1, "🗑 ถอนแอป", self.act_uninstall, "Danger.TButton", kind="app",
+                  tip="ลบแอปออกจากมือถือ — ถ้าลูกค้าจะแจ้งความ ให้เก็บหลักฐานก่อน", side="left", padx=(0, 4))
+        self._btn(g1, "⏸ ปิดใช้งาน", self.act_disable, kind="app",
+                  tip="ปิดแอปไว้ก่อน (ใช้เมื่อแอปเด้งกลับหรือถอนไม่ได้) เปิดคืนได้ในตั้งค่า", side="left", padx=4)
+        self._btn(g1, "🔒 ถอนสิทธิ์", self.act_revoke, kind="app",
+                  tip="ถอนสิทธิ์ SMS กล้อง ตำแหน่ง แสดงทับแอปอื่น และติดตั้งแอปอื่น", side="left", padx=4)
+        self._btn(g1, "🔬 ตรวจเชิงลึก", self.act_deep, kind="app",
+                  tip="ดึงไฟล์แอปมาตรวจลายเซ็นและไลบรารี hook", side="left", padx=4)
+        self._btn(g1, "💾 เก็บหลักฐาน", lambda: self.app_action(actions.pull_evidence, "ดึง APK เป็นหลักฐาน"),
+                  kind="app", tip="ดึงไฟล์ APK เก็บในโฟลเดอร์ evidence สำหรับแจ้งความ (ห้ามเปิดติดตั้ง)",
+                  side="left", padx=4)
+
+        g2 = tk.Frame(inner, bg=CARD)
+        g2.pack(fill="x", pady=(8, 0))
+        ttk.Label(g2, text="เมื่อเสร็จแล้ว", style="Muted.TLabel").pack(side="left", padx=(0, 8))
+        self._btn(g2, "📄 รายงานช่าง", self.act_tech_report, kind="result",
+                  tip="รายงานละเอียดสำหรับช่าง (HTML + CSV สำหรับ Excel)", side="left", padx=(0, 4))
+        self._btn(g2, "🧾 ใบผลตรวจลูกค้า", self.act_customer_report, "Accent.TButton", kind="result",
+                  tip="ใบผลตรวจภาษาง่ายสำหรับลูกค้า พิมพ์ได้ ใช้แจ้งความหรือติดต่อธนาคาร", side="left", padx=4)
+        self._btn(g2, "⏻ จบงาน (ปิด debugging)", self.act_finish, "Soft.TButton",
+                  tip="ปิด USB/Wireless debugging และ Developer options บนมือถือ ก่อนคืนเครื่อง", side="right")
+        # ปุ่มเดิมที่ย้ายเข้าเมนู "เพิ่มเติม" — เก็บไว้ให้สคริปต์ทดสอบ/ปุ่มลัดเรียกได้
+        hidden = tk.Frame(inner, bg=CARD)
+        for text, cmd in (("🔎 VirusTotal", self.act_vt), ("📋 บันทึกแอประบบของรุ่นนี้", self.act_record_baseline),
+                          ("⭐ บันทึกเป็นแอปทางการ", self.act_record_official),
+                          ("■ หยุดแอป", lambda: self.app_action(actions.force_stop, "หยุดแอป"))):
+            ttk.Button(hidden, text=text, command=cmd)
+
+    def _build_footer(self):
+        f = tk.Frame(self.root, bg=BG)
+        f.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
+        top = tk.Frame(f, bg=BG)
+        top.pack(fill="x")
+        self.log_btn = ttk.Button(top, text="▸ บันทึกการทำงาน", style="TButton", command=self._toggle_log)
+        self.log_btn.pack(side="left")
+        self.last_log = tk.StringVar()
+        ttk.Label(top, textvariable=self.last_log, foreground=MUTED).pack(side="left", padx=10)
+        self.logbox = tk.Text(f, height=6, state="disabled", background="#1e2a2f", foreground="#d6e2e7", bd=0,
+                              padx=8, pady=6, font=self.f_small)
+
+    # ------------------------------------------------------------------ #
+    #  ตัวช่วย
+    # ------------------------------------------------------------------ #
+    def _toggle_wifi(self):
+        if self.wifi_box.winfo_ismapped():
+            self.wifi_box.pack_forget()
+            self.wifi_btn.configure(text="▸ WiFi")
+        else:
+            self.wifi_box.pack(fill="x", pady=(6, 0))
+            self.wifi_btn.configure(text="▾ WiFi")
+
+    def _toggle_log(self):
+        if self.logbox.winfo_ismapped():
+            self.logbox.pack_forget()
+            self.log_btn.configure(text="▸ บันทึกการทำงาน")
+        else:
+            self.logbox.pack(fill="x", pady=(6, 0))
+            self.log_btn.configure(text="▾ บันทึกการทำงาน")
+
+    def _toggle_level(self, level):
+        self.level_filter = None if self.level_filter == level else level
+        if self.level_filter == LEVEL_OK:
+            self.only_risky.set(False)
+        self.fill_tree()
+
+    def _refresh_shop_label(self):
+        s = self.settings
+        txt = " · ".join(x for x in (s.get("shop"), s.get("branch"), s.get("technician")) if x)
+        self.shop_label.configure(text=txt or "ยังไม่ได้ตั้งค่าร้าน")
+
+    def _set_text(self, widget, parts):
+        widget.configure(state="normal")
+        widget.delete("1.0", "end")
+        for text, tag in parts:
+            widget.insert("end", text, tag)
+        widget.configure(state="disabled")
+
+    def _show_placeholder(self):
+        if self.result:
+            parts = [("เลือกแอปในตาราง", "title"), ("\nเพื่อดูเหตุผลและจัดการแอปนั้น\n\n", "muted"),
+                     ("กดการ์ดสีด้านบนเพื่อกรองตามระดับ\nดับเบิลคลิกแถว = ค้นชื่อแอปใน Google", "note")]
+        else:
+            parts = [("เริ่มต้นใช้งาน", "title"), ("\n\n", None),
+                     ("1. ", "head"), ("เสียบสายหรือเชื่อมต่อ WiFi แล้วกด รีเฟรช\n", None),
+                     ("2. ", "head"), ("กด เริ่มสแกน (หรือปุ่ม F5)\n", None),
+                     ("3. ", "head"), ("เลือกแอปที่เป็นสีแดง/ส้ม เพื่อดูเหตุผลและจัดการ\n", None),
+                     ("4. ", "head"), ("ออกใบผลตรวจลูกค้า แล้วกด จบงาน\n\n", None),
+                     ("ไม่รู้ต้องเริ่มตรงไหน? กด ขั้นตอนช่าง มุมขวาบน", "note")]
+        self._set_text(self.detail, parts)
+
+    def _update_state(self):
+        has_device = bool(self.device_var.get().split("  ")[0].strip())
+        has_result = self.result is not None
+        has_app = has_result and bool(self.tree.selection())
+        if not self.adb.path:
+            if not self.adb_btn.winfo_ismapped():
+                self.adb_btn.pack(fill="x", pady=(6, 0))
+            self.dot.itemconfigure(self.dot_item, fill="#e0a800")
+            self.conn_var.set("ยังไม่มี ADB — กดดาวน์โหลด ADB")
+        elif has_device:
+            self.adb_btn.pack_forget()
+            self.dot.itemconfigure(self.dot_item, fill="#2e7d32")
+            parts = self.device_var.get().split("]", 1)
+            self.conn_var.set("เชื่อมต่อแล้ว " + (parts[1].strip() if len(parts) > 1 else ""))
+        else:
+            self.adb_btn.pack_forget()
+            self.dot.itemconfigure(self.dot_item, fill="#b0b7be")
+            self.conn_var.set("ยังไม่ได้เชื่อมต่อ")
+        for b in self.app_buttons:
+            b.state(["!disabled"] if has_app and not self.busy else ["disabled"])
+        for b in self.result_buttons:
+            b.state(["!disabled"] if has_result and not self.busy else ["disabled"])
+        self.scan_btn.state(["disabled"] if self.busy else ["!disabled"])
+        step = 0 if not has_device else (1 if not has_result else (3 if self.reported else 2))
+        hints = ("เชื่อมต่อมือถือ แล้วกด รีเฟรช", "กด เริ่มสแกน", "เลือกแอปสีแดง/ส้ม แล้วจัดการ",
+                 "กด จบงาน ก่อนคืนเครื่อง")
+        self.hint_var.set("ถัดไป: " + (hints[step] if self.adb.path else "กด ดาวน์โหลด ADB (ครั้งแรกครั้งเดียว)"))
+        for i, lbl in enumerate(self.step_labels):
+            if i < step:
+                lbl.configure(bg=BRAND_SOFT, fg=BRAND_DARK, text="  ✓  %s  " % STEPS[i])
+            elif i == step:
+                lbl.configure(bg=BRAND, fg="white", text="  %d  %s  " % (i + 1, STEPS[i]))
+            else:
+                lbl.configure(bg="#e6eaee", fg="#8a949e", text="  %d  %s  " % (i + 1, STEPS[i]))
 
     # ------------------------------------------------------------------ #
     def log(self, msg):
@@ -207,6 +585,7 @@ class NutScanApp:
             self.logbox.insert("end", time.strftime("%H:%M:%S  ") + str(msg) + "\n")
             self.logbox.see("end")
             self.logbox.configure(state="disabled")
+            self.last_log.set(str(msg).splitlines()[0][:120])
         self.root.after(0, _do)
 
     def run_bg(self, work, done=None, busy_text="กำลังทำงาน..."):
@@ -215,6 +594,8 @@ class NutScanApp:
             return
         self.busy = True
         self.status_var.set(busy_text)
+        self.root.configure(cursor="watch")
+        self._update_state()
 
         def _thread():
             try:
@@ -225,23 +606,30 @@ class NutScanApp:
             def _finish():
                 self.busy = False
                 self.status_var.set("พร้อม")
+                self.root.configure(cursor="")
+                self._update_state()
                 if err:
                     msg = friendly_error(err)
                     self.log("ผิดพลาด: %s" % msg.splitlines()[0])
                     messagebox.showerror(APP_NAME, msg)
                 elif done:
                     done(res)
+                self._update_state()
             self.root.after(0, _finish)
         threading.Thread(target=_thread, daemon=True).start()
 
     def info_window(self, title, text):
         w = tk.Toplevel(self.root)
         w.title(title)
-        t = tk.Text(w, wrap="word", width=78, height=30, padx=12, pady=10, font="TkDefaultFont")
+        w.configure(bg=CARD)
+        t = tk.Text(w, wrap="word", width=78, height=30, padx=16, pady=14, font=self.f_base, bd=0, bg=CARD,
+                    spacing1=2, spacing3=2)
         t.insert("1.0", text)
+        t.tag_add("first", "1.0", "1.end")
+        t.tag_configure("first", font=self.f_h)
         t.configure(state="disabled")
         t.pack(fill="both", expand=True)
-        ttk.Button(w, text="ปิด", command=w.destroy).pack(pady=6)
+        ttk.Button(w, text="ปิด", command=w.destroy, style="Accent.TButton").pack(pady=10)
 
     def device(self):
         if not self.adb.path:
@@ -273,8 +661,10 @@ class NutScanApp:
                 self.device_var.set("")
                 if any(d["state"] == "unauthorized" for d in devs):
                     self.log("มือถือยังไม่อนุญาต — ปลดล็อกจอแล้วกด 'อนุญาต' จากนั้นกดรีเฟรช")
+                    self.conn_var.set("รอกด 'อนุญาต' บนมือถือ")
                 else:
                     self.log("ไม่พบมือถือ — ดู 'วิธีเชื่อมต่อ' (Samsung: ปิด Auto Blocker ก่อน)")
+            self._update_state()
         self.run_bg(self.adb.devices, done, "กำลังค้นหามือถือ...")
 
     def get_adb(self):
@@ -299,6 +689,7 @@ class NutScanApp:
             self.log("จับคู่แล้ว → ใส่ IP:พอร์ต ของหน้าหลักในช่อง 'เชื่อมต่อ'")
             self.conn_addr.delete(0, "end")
             self.conn_addr.insert(0, addr.split(":")[0] + ":")
+            self.conn_addr.focus_set()
         self.run_bg(lambda: self.adb.pair(addr, code), done, "กำลังจับคู่...")
 
     def do_connect(self):
@@ -311,6 +702,8 @@ class NutScanApp:
 
     # ------------------------------ สแกน -------------------------------- #
     def do_scan(self):
+        if self.busy:
+            return
         deep = self.deep_var.get()
 
         def work():
@@ -327,14 +720,17 @@ class NutScanApp:
             # เก็บรายการที่ร้านลบ/ปิดไว้ เมื่อสแกนซ้ำเครื่องเดิม (ใช้ในใบผลตรวจ) — ล้างเมื่อเปลี่ยนเครื่อง
             if not self.result or self.result.device.get("serial") != res.device.get("serial"):
                 self.log_actions = actions.ActionLog()
+                self.reported = False
             self.result = res
+            self.level_filter = None
             d = res.device
             self.log("เครื่อง: %s %s · Android %s · แพตช์ %s" % (d["brand"], d["model"], d["android"], d["patch"]))
             self.fill_flags()
             self.fill_tree()
+            self._show_placeholder()
             c = res.counts()
-            self.summary_var.set("อันตราย %d · เสี่ยงสูง %d · น่าสงสัย %d · ปกติ %d" % tuple(c.values()))
-            self.log("สแกนเสร็จ: " + self.summary_var.get())
+            self.log("สแกนเสร็จ: อันตราย %d · เสี่ยงสูง %d · น่าสงสัย %d · ปกติ %d" % tuple(c.values()))
+            self.status_var.set("สแกนเสร็จ %s" % res.scanned_at)
             if res.incomplete:
                 messagebox.showwarning(APP_NAME, "สแกนไม่ครบ — ตรวจไม่ได้: %s\n\nมือถืออาจหลุดหรือไม่ตอบ "
                                        "ต่อสายใหม่แล้วกดสแกนอีกครั้ง\nห้ามใช้ผลนี้สรุปว่าเครื่องปลอดภัย"
@@ -352,25 +748,41 @@ class NutScanApp:
         self.run_bg(update_ioc, done, "กำลังอัปเดตฐานข้อมูล...")
 
     def fill_flags(self):
-        self.flagbox.configure(state="normal")
-        self.flagbox.delete("1.0", "end")
-        icons = {"high": "⚠ ", "warn": "! ", "info": "• ", "ok": "✓ "}
+        parts = []
         for f in self.result.flags:
-            self.flagbox.insert("end", icons[f.severity] + f.text + "\n", f.severity)
-        self.flagbox.configure(state="disabled")
+            icon, _color = FLAG_STYLE[f.severity]
+            parts.append(("%s  %s\n" % (icon, f.text), f.severity))
+        self._set_text(self.flagbox, parts)
 
     def fill_tree(self):
         self.tree.delete(*self.tree.get_children())
+        counts = self.result.counts() if self.result else {}
+        for level, (tile, num, soft, fg) in self.tiles.items():
+            num.configure(text=str(counts.get(level, "–")) if self.result else "–")
+            tile.configure(highlightbackground=fg if self.level_filter == level else soft)
         if not self.result:
             return
+        q = self.search_var.get().strip().lower()
         self.result.apps.sort(key=lambda a: (LEVEL_ORDER[a.level], -a.score, a.package))
+        shown = 0
         for a in self.result.apps:
-            if self.only_risky.get() and a.level == LEVEL_OK:
+            if self.level_filter and a.level != self.level_filter:
+                continue
+            if not self.level_filter and self.only_risky.get() and a.level == LEVEL_OK:
+                continue
+            if q and q not in a.package.lower() and q not in (a.official_name or "").lower():
                 continue
             main = [r for r in a.reasons if r.points] or a.reasons
             short = max(main, key=lambda r: r.points).text if main else "-"
             name = a.package + (("  (%s)" % a.official_name) if a.official_name else "")
             self.tree.insert("", "end", values=(a.level, a.score, name, a.installer_label, short), tags=(a.level,))
+            shown += 1
+        parts = []
+        if self.level_filter:
+            parts.append("กรอง: " + self.level_filter + " (กดการ์ดอีกครั้งเพื่อยกเลิก)")
+        parts.append("แสดง %d จาก %d แอป" % (shown, len(self.result.apps)))
+        self.filter_var.set("   ".join(parts))
+        self._update_state()
 
     def show_detail(self):
         sel = self.tree.selection()
@@ -379,23 +791,27 @@ class NutScanApp:
         a = self.result.find(self.tree.item(sel[0], "values")[2].split("  ")[0])
         if not a:
             return
-        lines = ["แอป: " + a.package]
+        parts = [(a.official_name or a.package, "title"), ("\n", None)]
         if a.official_name:
-            lines.append("แอปทางการ: " + a.official_name)
-        lines += ["ระดับ: %s (คะแนน %d)" % (a.level, a.score), "ติดตั้งจาก: " + a.installer_label,
-                  "เวอร์ชัน: " + (a.version or "-"), "ติดตั้งเมื่อ: " + (a.first_install or "-"), "", "เหตุผล:"]
-        lines += ["  • %s%s" % (r.text, " (+%d)" % r.points if r.points else "") for r in a.reasons] or ["  -"]
+            parts.append((a.package + "\n", "muted"))
+        parts += [("  %s · %d คะแนน  " % (a.level, a.score), "lv_" + a.level), ("\n\n", None),
+                  ("ติดตั้งจาก  ", "muted"), (a.installer_label + "\n", None),
+                  ("เวอร์ชัน  ", "muted"), ((a.version or "-") + "\n", None),
+                  ("ติดตั้งเมื่อ  ", "muted"), ((a.first_install or "-") + "\n", None),
+                  ("เหตุผล\n", "head")]
+        for r in sorted(a.reasons, key=lambda r: -r.points):
+            parts.append((("+%d" % r.points).ljust(5) if r.points else " ·   ", "pts" if r.points else "note"))
+            parts.append((r.text + "\n", "reason"))
+        if not a.reasons:
+            parts.append(("ไม่พบสิ่งผิดปกติ\n", "note"))
         if a.deep.get("certs"):
             c = a.deep["certs"][0]
-            lines += ["", "ตรวจเชิงลึก: ลายเซ็น " + "/".join(a.deep.get("schemes", [])),
-                      "  ผู้เซ็น: " + (c["subject"] or "-"), "  SHA-256: " + c["sha256"]]
+            parts += [("ตรวจเชิงลึก\n", "head"), ("ลายเซ็น %s\n" % "/".join(a.deep.get("schemes", [])), None),
+                      ("ผู้เซ็น: %s\n" % (c["subject"] or "-"), "muted"), (c["sha256"] + "\n", "mono")]
         elif a.deep.get("error"):
-            lines += ["", "ตรวจเชิงลึกไม่ได้: " + a.deep["error"]]
-        lines += ["", "ดับเบิลคลิกแถว = ค้นชื่อแอปใน Google"]
-        self.detail.configure(state="normal")
-        self.detail.delete("1.0", "end")
-        self.detail.insert("1.0", "\n".join(lines))
-        self.detail.configure(state="disabled")
+            parts += [("ตรวจเชิงลึก\n", "head"), ("ตรวจไม่ได้: %s\n" % a.deep["error"], "note")]
+        parts.append(("\nดับเบิลคลิกแถว = ค้นชื่อแอปใน Google", "note"))
+        self._set_text(self.detail, parts)
 
     def _search_app(self):
         a = self.selected()
@@ -417,6 +833,7 @@ class NutScanApp:
             if remove_row:
                 self.result.apps = [x for x in self.result.apps if x.package != a.package]
                 self.fill_tree()
+                self._show_placeholder()
             messagebox.showinfo(APP_NAME, msg)
 
         def work():
@@ -452,6 +869,10 @@ class NutScanApp:
 
         def done(_):
             self.fill_tree()
+            for iid in self.tree.get_children():
+                if self.tree.item(iid, "values")[2].split("  ")[0] == a.package:
+                    self.tree.selection_set(iid)
+                    self.tree.see(iid)
             self.show_detail()
             self.log("ตรวจเชิงลึก %s แล้ว: %s (คะแนน %d)" % (a.package, a.level, a.score))
         self.run_bg(lambda: deep_check(self.device(), a, load_official(), self.log), done, "กำลังดึง APK มาตรวจ...")
@@ -499,51 +920,61 @@ class NutScanApp:
         self.log("บันทึกรายงานช่าง: %s (+ .csv .json)" % path)
         webbrowser.open(Path(path).as_uri())
 
+    def _form(self, title, fields, button, values=None):
+        """หน้าต่างกรอกข้อมูลแบบเรียบร้อย คืน dict หรือ None ถ้าปิด"""
+        w = tk.Toplevel(self.root)
+        w.title(title)
+        w.configure(bg=CARD)
+        w.resizable(False, False)
+        box = tk.Frame(w, bg=CARD)
+        box.pack(padx=20, pady=16)
+        ttk.Label(box, text=title, style="H.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
+        entries, result = {}, {}
+        for i, (key, label) in enumerate(fields, start=1):
+            ttk.Label(box, text=label, style="Card.TLabel").grid(row=i, column=0, sticky="e", padx=(0, 10), pady=5)
+            e = ttk.Entry(box, width=34)
+            e.insert(0, (values or {}).get(key, ""))
+            e.grid(row=i, column=1, pady=5)
+            entries[key] = e
+
+        def ok(_e=None):
+            result.update({k: e.get().strip() for k, e in entries.items()})
+            w.destroy()
+        btns = tk.Frame(box, bg=CARD)
+        btns.grid(row=len(fields) + 1, column=0, columnspan=2, sticky="e", pady=(12, 0))
+        ttk.Button(btns, text="ยกเลิก", command=w.destroy).pack(side="right", padx=(6, 0))
+        ttk.Button(btns, text=button, command=ok, style="Accent.TButton").pack(side="right")
+        w.bind("<Return>", ok)
+        w.transient(self.root)
+        w.grab_set()
+        list(entries.values())[0].focus_set()
+        self.root.wait_window(w)
+        return result or None
+
     def act_customer_report(self):
         if not self.result:
             messagebox.showinfo(APP_NAME, "สแกนก่อน")
             return
         if not self.settings.get("shop"):
             self.edit_settings()
-        w = tk.Toplevel(self.root)
-        w.title("ใบผลตรวจลูกค้า")
-        entries = {}
-        for i, (key, label) in enumerate((("name", "ชื่อลูกค้า"), ("phone", "เบอร์โทร"))):
-            ttk.Label(w, text=label).grid(row=i, column=0, padx=8, pady=6, sticky="e")
-            e = ttk.Entry(w, width=34)
-            e.grid(row=i, column=1, padx=8, pady=6)
-            entries[key] = e
-
-        def ok():
-            cust = {k: e.get().strip() for k, e in entries.items()}
-            w.destroy()
-            path = export_customer(self.result, cust, self.settings, self.log_actions.items)
-            self.log("ออกใบผลตรวจลูกค้า: " + path)
-            webbrowser.open(Path(path).as_uri())
-        ttk.Button(w, text="ออกใบผลตรวจ", command=ok).grid(row=2, column=1, sticky="e", padx=8, pady=8)
-        entries["name"].focus_set()
+        cust = self._form("ใบผลตรวจลูกค้า", (("name", "ชื่อลูกค้า"), ("phone", "เบอร์โทร")), "ออกใบผลตรวจ")
+        if cust is None:
+            return
+        path = export_customer(self.result, cust, self.settings, self.log_actions.items)
+        self.log("ออกใบผลตรวจลูกค้า: " + path)
+        self.reported = True
+        self._update_state()
+        webbrowser.open(Path(path).as_uri())
 
     def edit_settings(self):
-        w = tk.Toplevel(self.root)
-        w.title("ตั้งค่าร้าน")
         fields = (("shop", "ชื่อร้าน"), ("branch", "สาขา"), ("phone", "เบอร์ร้าน"), ("technician", "ชื่อช่าง"))
-        entries = {}
-        for i, (key, label) in enumerate(fields):
-            ttk.Label(w, text=label).grid(row=i, column=0, padx=8, pady=5, sticky="e")
-            e = ttk.Entry(w, width=34)
-            e.insert(0, self.settings.get(key, ""))
-            e.grid(row=i, column=1, padx=8, pady=5)
-            entries[key] = e
-
-        def save():
-            self.settings = {k: e.get().strip() for k, e in entries.items()}
-            save_settings(self.settings)
-            self.log("บันทึกการตั้งค่าร้านแล้ว")
-            w.destroy()
-        ttk.Button(w, text="บันทึก", command=save).grid(row=len(fields), column=1, sticky="e", padx=8, pady=8)
-        w.transient(self.root)
-        w.grab_set()
-        self.root.wait_window(w)
+        data = self._form("ตั้งค่าร้าน", fields, "บันทึก", self.settings)
+        if data is None:
+            return
+        self.settings = data
+        save_settings(self.settings)
+        self._refresh_shop_label()
+        self.log("บันทึกการตั้งค่าร้านแล้ว")
 
     def act_finish(self):
         if not messagebox.askyesno(APP_NAME, "จบงาน: ปิด Wireless/USB debugging และ Developer options บนมือถือ?\n"
@@ -561,10 +992,31 @@ class NutScanApp:
             if brand == "samsung":
                 msg += "\n\nSamsung: อย่าลืมเปิด Auto Blocker คืน"
             return msg
-        self.run_bg(work, lambda m: (self.log(m), self.device_cb.set(""), messagebox.showinfo(APP_NAME, m)))
+
+        def done(m):
+            self.log(m)
+            self.device_cb.set("")
+            self.result, self.reported, self.level_filter = None, False, None
+            self.fill_tree()
+            self._set_text(self.flagbox, [("ยังไม่ได้สแกน", "info")])
+            self._show_placeholder()
+            self._update_state()
+            messagebox.showinfo(APP_NAME, m + "\n\nพร้อมรับเครื่องถัดไป")
+        self.run_bg(work, done)
+
+
+def _enable_dpi_awareness():
+    """ให้ตัวอักษรคมชัดบนจอความละเอียดสูงของ Windows"""
+    if IS_WINDOWS:
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def run():
+    _enable_dpi_awareness()
     root = tk.Tk()
     NutScanApp(root)
     root.mainloop()
