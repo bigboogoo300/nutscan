@@ -29,11 +29,13 @@ def parse_windows(text):
         focus = m.group(1)
     overlay = set()
     for blk in re.split(r"\n\s*Window #\d+ ", "\n" + text)[1:]:
-        head = _WIN_HEAD.search(blk[:300])
+        # เจ้าของจริงอยู่ที่ package= (หัวหน้าต่างเป็นแค่ title ซึ่งแอปตั้งเองหรือเว้นว่างได้)
+        owner = re.search(r"\bpackage=([A-Za-z][\w.]*)", blk) or _WIN_HEAD.search(blk[:300])
         ty = re.search(r"\bty=(\w+)", blk)
-        if head and ty and ty.group(1) in OVERLAY_WIN_TYPES and \
+        is_overlay = (ty and ty.group(1) in OVERLAY_WIN_TYPES) or "appop=SYSTEM_ALERT_WINDOW" in blk
+        if owner and is_overlay and \
                 ("isVisible=true" in blk or "mHasSurface=true" in blk or "isOnScreen=true" in blk):
-            overlay.add(head.group(1))
+            overlay.add(owner.group(1))
     return {"overlay": overlay, "focus": focus}
 
 

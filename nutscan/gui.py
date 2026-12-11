@@ -741,6 +741,10 @@ class NutScanApp:
         self.adb.serial = sel
         return self.adb
 
+    def result_device(self):
+        """มือถือที่ต่ออยู่ — ต้องเป็นเครื่องเดียวกับผลสแกนในตาราง (กันถอนแอปผิดเครื่อง)"""
+        return actions.ensure_same_phone(self.device(), self.result.device if self.result else {})
+
     def selected(self):
         sel = self.tree.selection()
         if not sel or not self.result:
@@ -948,8 +952,9 @@ class NutScanApp:
             messagebox.showinfo(APP_NAME, msg)
 
         def work():
+            adb = self.result_device()
             try:
-                return fn(self.device(), a.package)
+                return fn(adb, a.package)
             except AdbError as e:
                 if log_label:
                     self.log_actions.add(log_label, a.package, str(e).splitlines()[0], ok=False)
@@ -969,7 +974,7 @@ class NutScanApp:
     def act_revoke(self):
         a = self.selected()
         if a and messagebox.askyesno(APP_NAME, "ถอนสิทธิ์อันตรายของ %s ?" % a.package):
-            self.run_bg(lambda: actions.revoke_risky(self.device(), a),
+            self.run_bg(lambda: actions.revoke_risky(self.result_device(), a),
                         lambda m: (self.log(m), self.log_actions.add("ถอนสิทธิ์", a.package, m),
                                    messagebox.showinfo(APP_NAME, m)))
 
@@ -986,7 +991,7 @@ class NutScanApp:
                     self.tree.see(iid)
             self.show_detail()
             self.log("ตรวจเชิงลึก %s แล้ว: %s (คะแนน %d)" % (a.package, a.level, a.score))
-        self.run_bg(lambda: deep_check(self.device(), a, load_official(), self.log), done, "กำลังดึง APK มาตรวจ...")
+        self.run_bg(lambda: deep_check(self.result_device(), a, load_official(), self.log), done, "กำลังดึง APK มาตรวจ...")
 
     def act_vt(self):
         a = self.selected()
@@ -998,7 +1003,7 @@ class NutScanApp:
             if not key:
                 return
             self.vt_key = key.strip()
-        self.run_bg(lambda: actions.virustotal_check(self.device(), a.package, self.vt_key),
+        self.run_bg(lambda: actions.virustotal_check(self.result_device(), a.package, self.vt_key),
                     lambda m: (self.log(m), messagebox.showinfo("VirusTotal", m)), "กำลังตรวจกับ VirusTotal...")
 
     def act_record_official(self):
@@ -1014,7 +1019,7 @@ class NutScanApp:
             self.official = load_official()
             self.log(msg)
             messagebox.showinfo(APP_NAME, msg)
-        self.run_bg(lambda: record_official(self.device(), a.package, name.strip()), done, "กำลังบันทึกลายเซ็น...")
+        self.run_bg(lambda: record_official(self.result_device(), a.package, name.strip()), done, "กำลังบันทึกลายเซ็น...")
 
     def act_record_baseline(self):
         if not messagebox.askyesno(APP_NAME, "บันทึกรายการแอประบบของเครื่องนี้เป็นค่าอ้างอิงของรุ่นนี้?\n\n"
@@ -1043,7 +1048,7 @@ class NutScanApp:
             return
 
         def work():
-            return popups.watch(self.device(), secs, progress=lambda p, m: self.root.after(
+            return popups.watch(self.result_device(), secs, progress=lambda p, m: self.root.after(
                 0, lambda: (self.progress_var.set(p), self.status_var.set(m))))
 
         def done(ev):
@@ -1090,7 +1095,8 @@ class NutScanApp:
                 def fin(m):
                     self.log(m)
                     self.log_actions.add("เปิดใช้งานคืน", pkg, m)
-                    lb.delete(sel[0])
+                    if lb.winfo_exists():          # ช่างอาจปิดหน้าต่างไปก่อนคำสั่งเสร็จ
+                        lb.delete(sel[0])
                 self.run_bg(lambda: actions.enable_app(self.device(), pkg), fin, "กำลังเปิดใช้งานคืน...")
             btns = tk.Frame(box, bg=CARD)
             btns.pack(fill="x", pady=(10, 0))

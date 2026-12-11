@@ -131,6 +131,21 @@ def out(s=""):
     sys.exit(0)
 
 
+def java_error(cmd, exc):
+    """แบบมือถือจริง: exception ของคำสั่ง pm/dpm ออกทาง stderr และ exit 255"""
+    sys.stderr.write("\nException occurred while executing '%s':\n%s\n\tat com.android.server.Foo(Foo.java:1)\n"
+                     % (cmd, exc))
+    sys.exit(255)
+
+
+def failure(s):
+    """FAKE_ERR_STDERR=1: ข้อความ Failure ออกทาง stderr และ exit 1 (บางรุ่น/บาง adb)"""
+    if os.environ.get("FAKE_ERR_STDERR") and s.startswith("Failure"):
+        sys.stderr.write(s + "\n")
+        sys.exit(1)
+    out(s)
+
+
 def dumpsys_packages():
     lines = ["Packages:"]
     for p in APPS:
@@ -147,7 +162,8 @@ def shell(c):
         out({"ro.product.brand": "samsung", "ro.product.manufacturer": "samsung", "ro.product.model": "SM-A156E",
              "ro.build.version.release": "12" if SDK == "31" else "15", "ro.build.version.sdk": SDK,
              "ro.build.version.security_patch": PATCH, "ro.build.fingerprint": "samsung/a15/test",
-             "ro.build.tags": TAGS, "ro.boot.verifiedbootstate": VBOOT}.get(c.split()[1], ""))
+             "ro.build.tags": TAGS, "ro.boot.verifiedbootstate": VBOOT,
+             "ro.serialno": os.environ.get("FAKE_HWSERIAL", "R58W12ABCDE")}.get(c.split()[1], ""))
     if c == "pm list packages -3 -i":
         out("\n".join("package:%s  installer=%s" % kv for kv in APPS.items()))
     if c.startswith("pm list packages -i "):
@@ -200,13 +216,14 @@ def shell(c):
         out("Users:\n" + "\n".join("\tUserInfo{%d:%s:c13} running" % u for u in USERS))
     if c.startswith("pm uninstall --user ") or c.startswith("cmd package uninstall --user "):
         parts = c.split()
-        out(remove(parts[-1], int(parts[parts.index("--user") + 1])))
+        failure(remove(parts[-1], int(parts[parts.index("--user") + 1])))
     if c.startswith("dpm remove-active-admin"):
         if os.environ.get("FAKE_DPM_OK"):
             STATE["admin_removed"] = True
             save_state()
             out("Success: Active admin removed")
-        out("java.lang.SecurityException: Attempt to remove non-test admin ComponentInfo{%s}" % c.split()[-1])
+        java_error("remove-active-admin",
+                   "java.lang.SecurityException: Attempt to remove non-test admin ComponentInfo{%s}" % c.split()[-1])
     if c == "pm list packages -d -3":
         out("\n".join("package:" + p for p in STATE["disabled"]))
     if c.startswith("pm enable "):
@@ -234,6 +251,9 @@ def shell(c):
     if c.startswith("cmd package resolve-activity"):
         out("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n"
             "com.sec.android.app.launcher/.activities.LauncherActivity")
+    if c.startswith("pm revoke") and os.environ.get("FAKE_REVOKE_FAIL") and c.split()[-1] == os.environ["FAKE_REVOKE_FAIL"]:
+        java_error("revoke", "java.lang.SecurityException: Permission %s requested by %s is not a changeable "
+                             "permission type" % (c.split()[-1], c.split()[-2]))
     if c.startswith("pm revoke") or c.startswith("appops set") or c.startswith("am "):
         out("Starting: Intent" if c.startswith("am ") else "")
     if c.startswith("pm disable-user"):
@@ -268,8 +288,8 @@ def main(argv):
         out("disconnected everything")
     if cmd == "uninstall":
         if argv[1] == ADMIN:
-            out("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
-        out(remove(argv[1], 0) if installed(argv[1], 0) else "Failure [DELETE_FAILED_INTERNAL_ERROR]")
+            failure("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
+        failure(remove(argv[1], 0) if installed(argv[1], 0) else "Failure [DELETE_FAILED_INTERNAL_ERROR]")
     if cmd == "pull":
         if os.environ.get("FAKE_PULL_FAIL"):          # ดึงไม่ได้ แต่มือถือยังต่ออยู่
             sys.stderr.write("adb: error: failed to stat remote object '%s': Permission denied\n" % argv[1])

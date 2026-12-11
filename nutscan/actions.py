@@ -34,6 +34,31 @@ def _is_offline(err):
     return any(x in msg for x in ("offline", "no devices", "device not found", "unauthorized"))
 
 
+def ensure_same_phone(adb, device):
+    """กันจัดการแอปผิดเครื่อง: ผลสแกนต้องเป็นของมือถือที่ต่ออยู่ตอนนี้
+    (ต่อ WiFi ใหม่แล้วพอร์ตเปลี่ยนได้ จึงเทียบเลขเครื่อง ro.serialno ด้วย)"""
+    want_serial, want_hw = device.get("serial", ""), device.get("hwserial", "")
+    if not want_serial and not want_hw:
+        return adb
+    if want_serial and adb.serial == want_serial:
+        return adb
+    if want_hw and adb.prop("ro.serialno") == want_hw:
+        return adb
+    raise AdbError("มือถือที่ต่ออยู่ตอนนี้ไม่ใช่เครื่องที่สแกนไว้ (ผลสแกนเป็นของ %s %s)\n"
+                   "→ กด 'เริ่มสแกน' กับเครื่องนี้ใหม่ก่อนจัดการแอป"
+                   % (device.get("brand", ""), device.get("model", "")))
+
+
+def _try(fn):
+    """เรียกคำสั่ง ถ้ามือถือตอบ error (ไม่ใช่หลุด) ให้คืนข้อความ error แทนการหยุดทั้งหมด"""
+    try:
+        return fn()
+    except AdbError as e:
+        if _is_offline(e):
+            raise
+        return str(e)
+
+
 def list_users(adb):
     """ผู้ใช้ทั้งหมดในเครื่อง: 0 = หลัก, อื่นๆ = พื้นที่ที่สอง/Secure Folder/โปรไฟล์งาน/แอปโคลน"""
     try:
@@ -112,13 +137,13 @@ def uninstall_app(adb, pkg):
                 lambda: adb.shell("cmd package uninstall --user 0 %s" % pkg, timeout=90))
     done, first_fail, admin_tried = False, "", False
     for attempt in attempts:
-        out = attempt()
+        out = _try(attempt)
         if ("DEVICE_POLICY" in out or "device admin" in out.lower()) and not admin_tried:
             admin_tried = True
             if not remove_admin(adb, pkg):
                 raise AdbError("แอปนี้เป็นผู้ดูแลอุปกรณ์ ต้องยกเลิกสิทธิ์ก่อน (ลองปลดผ่าน ADB แล้วเครื่องไม่ยอม)\n"
                                "→ บูต Safe Mode หรือกด 'เปิดหน้าผู้ดูแลอุปกรณ์' แล้วปิดสวิตช์ของแอปนี้ จากนั้นถอนอีกครั้ง")
-            out = attempt()
+            out = _try(attempt)
         if "Success" in out or "Unknown package" in out or "not installed" in out:
             done = True
             break
@@ -130,7 +155,7 @@ def uninstall_app(adb, pkg):
     notes = []
     for uid, name in list_users(adb):
         if uid != 0 and is_installed(adb, pkg, uid):
-            out = adb.shell("pm uninstall --user %d %s" % (uid, pkg), timeout=60)
+            out = _try(lambda: adb.shell("pm uninstall --user %d %s" % (uid, pkg), timeout=60))
             notes.append("ลบสำเนาใน%s (ผู้ใช้ %d)%s" % (name or "พื้นที่อื่น", uid,
                                                      "" if "Success" in out else " — ไม่สำเร็จ"))
     still = [uid for uid, _n in list_users(adb) if is_installed(adb, pkg, uid)]
@@ -173,11 +198,11 @@ def revoke_risky(adb, app):
     pkg = check_pkg(app.package)
     done, failed = [], []
     for perm in app.granted:
-        out = adb.shell("pm revoke %s %s" % (pkg, perm))
+        out = _try(lambda: adb.shell("pm revoke %s %s" % (pkg, perm)))
         (failed if ("Exception" in out or "Error" in out) else done).append(SHOWN_PERMS.get(perm, perm))
     for op, label in (("SYSTEM_ALERT_WINDOW", "แสดงทับแอปอื่น"), ("REQUEST_INSTALL_PACKAGES", "ติดตั้งแอปอื่น")):
         if app.appops.get(op) == "allow":
-            out = adb.shell("appops set %s %s deny" % (pkg, op))
+            out = _try(lambda: adb.shell("appops set %s %s deny" % (pkg, op)))
             (failed if "Error" in out or "Exception" in out else done).append(label)
     msg = "ถอนสิทธิ์แล้ว: " + (", ".join(done) or "-")
     if failed:

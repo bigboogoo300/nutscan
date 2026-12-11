@@ -179,6 +179,7 @@ class Adb:
             "tags": self.prop("ro.build.tags"),
             "verifiedboot": self.prop("ro.boot.verifiedbootstate"),
             "serial": self.serial or "",
+            "hwserial": self.prop("ro.serialno"),
         }
 
     # ---- ไฟล์ APK ----

@@ -59,6 +59,18 @@ clean phone with "บันทึกเป็นแอปทางการ".
   (zlib.error, NotImplementedError, UnicodeDecodeError, OSError…) and turn it into the
   anti-analysis signal, never abort the scan.
 - Validate package names (`adb.check_pkg`) before putting them into any shell command.
+- On Android 7+ (`adb shell` protocol v2) a Java exception from `pm`/`dpm`/`appops`
+  ("Exception occurred while executing 'revoke': java.lang.SecurityException…") goes to
+  **stderr with exit 255 and empty stdout**, so `Adb.run` raises. Per-item loops (revoke each
+  permission, try each uninstall method) must catch non-offline `AdbError` per item
+  (`actions._try`) or one refusal aborts everything after it.
+- **Never act on a stale result.** The adb serial changes when Wireless debugging reconnects
+  (new port), and the technician may plug in the next customer's phone without rescanning.
+  Every action on an app from the result table goes through `actions.ensure_same_phone`
+  (adb serial, else `ro.serialno`).
+- In `dumpsys window windows` the window title (`Window{… u0 TITLE}`) is set by the app and
+  may be empty; the owner is `package=` on the `mOwnerUid=` line, and `appop=SYSTEM_ALERT_WINDOW`
+  marks an overlay.
 - The Echap stalkerware IOC file has entries written `- name : jjspy` (space before colon) —
   parse keys with `\s*:`; verify against PyYAML when changing the parser.
 

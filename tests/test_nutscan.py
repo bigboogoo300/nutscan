@@ -215,7 +215,7 @@ class OldNutScanFeatureTests(unittest.TestCase):
         cls.res = scanner.scan_device(cls.adb, IOCS, {}, deep=False, log=lambda *_: None)
 
     def setUp(self):
-        for k in ("FAKE_DUAL", "FAKE_STICKY", "FAKE_DPM_OK"):
+        for k in ("FAKE_DUAL", "FAKE_STICKY", "FAKE_DPM_OK", "FAKE_ERR_STDERR", "FAKE_REVOKE_FAIL", "FAKE_HWSERIAL"):
             os.environ.pop(k, None)
 
     def app(self, pkg):
@@ -303,6 +303,66 @@ class OldNutScanFeatureTests(unittest.TestCase):
             self.assertIn("สำเร็จ", actions.uninstall_app(fake_adb("infected"), "com.pea.billpay"))
         finally:
             reset_fake_state("infected")
+
+    # ---- บั๊กรอบตรวจ v2.1 ----
+    def test_uninstall_falls_back_when_failure_goes_to_stderr(self):
+        """บางเครื่อง 'Failure [...]' ออกทาง stderr + exit 1 → ต้องลองวิธีถัดไป ไม่ใช่หยุดทันที"""
+        reset_fake_state("infected")
+        os.environ["FAKE_ERR_STDERR"] = "1"
+        os.environ["FAKE_DPM_OK"] = "1"
+        try:
+            self.assertIn("สำเร็จ", actions.uninstall_app(fake_adb("infected"), "com.pea.billpay"))
+        finally:
+            reset_fake_state("infected")
+
+    def test_revoke_continues_after_one_permission_fails(self):
+        """มือถือจริงส่ง SecurityException ทาง stderr → สิทธิ์ที่เหลือต้องถูกถอนต่อ"""
+        a = scanner.AppResult(package="com.flash.light.torch", installer="", version="", first_install="",
+                              granted=["android.permission.CAMERA", "android.permission.READ_SMS"], sig_hashcodes=[],
+                              appops={"SYSTEM_ALERT_WINDOW": "allow"})
+        os.environ["FAKE_REVOKE_FAIL"] = "android.permission.CAMERA"
+        msg = actions.revoke_risky(fake_adb("shop"), a)
+        self.assertIn("อ่าน SMS", msg.splitlines()[0])
+        self.assertIn("แสดงทับแอปอื่น", msg.splitlines()[0])
+        self.assertIn("ถอนไม่ได้: กล้อง", msg)
+
+    def test_action_refused_on_a_different_phone(self):
+        """สแกนเครื่อง A แล้วเสียบเครื่อง B → ห้ามถอนแอปบนเครื่อง B ด้วยผลของเครื่อง A"""
+        self.assertEqual(self.res.device.get("hwserial"), "R58W12ABCDE")
+        other = Adb(path=sys.executable, serial="RF8N30XYZ", prefix_args=[str(HERE / "fake_adb.py")])
+        os.environ["FAKE_HWSERIAL"] = "RF8N30XYZ"
+        with self.assertRaises(AdbError) as cm:
+            actions.ensure_same_phone(other, self.res.device)
+        self.assertIn("ไม่ใช่เครื่องที่สแกน", str(cm.exception))
+        os.environ["FAKE_HWSERIAL"] = "R58W12ABCDE"          # เครื่องเดิม ต่อ WiFi ใหม่ (พอร์ตเปลี่ยน)
+        same = Adb(path=sys.executable, serial="192.168.1.50:41234", prefix_args=[str(HERE / "fake_adb.py")])
+        self.assertIs(actions.ensure_same_phone(same, self.res.device), same)
+        self.assertIs(actions.ensure_same_phone(self.adb, self.res.device), self.adb)
+
+    def test_store_cleaner_with_notification_access_is_not_a_bank_trojan(self):
+        def mk(pkg, inst, notif=(), ops=None, granted=()):
+            a = scanner.AppResult(package=pkg, installer=inst, version="1", first_install="", granted=list(granted),
+                                  sig_hashcodes=[], appops=ops or {})
+            scanner.score_app(a, {}, {}, set(), set(), set(notif), "", set(), None, set())
+            return a
+        cc = mk("com.piriform.ccleaner", "com.android.vending", notif=["com.piriform.ccleaner"],
+                ops={"SYSTEM_ALERT_WINDOW": "allow"})
+        self.assertFalse(cc.has("tool_overreach"))
+        self.assertEqual(cc.level, LEVEL_OK)
+        # ไฟฉายจากสโตร์ที่ขอ SMS หรือแอปเครื่องมือนอกสโตร์ที่แสดงทับ ยังต้องโดน
+        self.assertTrue(mk("com.best.flashlight", "com.android.vending",
+                           granted=["android.permission.READ_SMS"]).has("tool_overreach"))
+        self.assertTrue(mk("com.best.flashlight", "", ops={"SYSTEM_ALERT_WINDOW": "allow"}).has("tool_overreach"))
+
+    def test_popup_overlay_owner_from_package_field(self):
+        """หน้าต่างแสดงทับที่ไม่มีชื่อ (title ว่าง) ต้องอ่านเจ้าของจาก package= / appop="""
+        text = ("  Window #2 Window{77aa u0 }:\n"
+                "    mDisplayId=0 rootTaskId=1 mSession=Session{1 2:u0a10234} mClient=android.os.BinderProxy@1\n"
+                "    mOwnerUid=10234 showForAllUsers=false package=com.ads.hidden appop=SYSTEM_ALERT_WINDOW\n"
+                "    mAttrs={(0,0)(wrapxwrap) gr=TOP fl=NOT_FOCUSABLE fmt=TRANSLUCENT}\n"
+                "    isOnScreen=true\n"
+                "    isVisible=true\n")
+        self.assertEqual(popups.parse_windows(text)["overlay"], {"com.ads.hidden"})
 
     # ข้อ 6: แอปที่ปิดใช้งาน
     def test_disable_list_and_enable(self):

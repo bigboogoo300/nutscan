@@ -461,7 +461,9 @@ def score_app(app, iocs, official_db, admins, acc, notif, sms_default, ime, laun
         app.add("cat_" + cid, why, pts if (always or not app.from_store) else 0)
         if cid == "loan" and {"android.permission.READ_CONTACTS", "android.permission.READ_CALL_LOG"} & set(app.granted):
             app.add("loan_data", "แอปเงินกู้ได้สิทธิ์อ่านรายชื่อ/ประวัติโทร (รูปแบบแอปทวงหนี้ข่มขู่)")
-    controls = [k for k in ("accessibility", "notif_listener", "sms_perm", "overlay", "install_packages") if app.has(k)]
+    # แอปจากสโตร์: อ่านแจ้งเตือน/แสดงทับ เป็นเรื่องปกติของแอปล้างเครื่อง จึงนับเฉพาะสิทธิ์ควบคุมเครื่องจริง
+    strong = ("accessibility", "sms_perm", "install_packages")
+    controls = [k for k in strong + (() if app.from_store else ("notif_listener", "overlay")) if app.has(k)]
     if controls and is_simple_tool(pkg):
         app.add("tool_overreach", "แอปเครื่องมือ (ไฟฉาย/QR/PDF/ล้างเครื่อง) แต่ใช้สิทธิ์ควบคุมเครื่องหรือติดตั้งแอปอื่น "
                                   "— รูปแบบแอปบังหน้าของ Anatsa/SharkBot")

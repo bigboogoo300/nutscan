@@ -34,7 +34,8 @@ name/permission category rules · `popups.py` pop-up/adware watcher · `families
 1. `python -m unittest discover -s tests -v` (Python 3.11–3.13). Add a regression test for
    every bug fixed. Fake phone: `tests/fake_adb.py` (`FAKE_SCENARIO=clean|infected|shop|empty`; state persists in
    `FAKE_STATE_FILE` — delete `.fakestate_*.json` before manual runs; `FAKE_DUAL`, `FAKE_STICKY`,
-   `FAKE_DPM_OK`, `FAKE_PULL_FAIL`,
+   `FAKE_DPM_OK`, `FAKE_PULL_FAIL`, `FAKE_ERR_STDERR` (Failure on stderr), `FAKE_REVOKE_FAIL=<perm>`,
+   `FAKE_HWSERIAL` (a different phone),
    `FAKE_MANY=N` extra apps, `FAKE_FAIL_ON=<substring>` simulates unplugging,
    `FAKE_STATE=unauthorized`); use `Adb(path=sys.executable, prefix_args=[fake_adb.py])`.
    Keep the fake's output in **real-device formats** (see the android-adb-security skill) —
