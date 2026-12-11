@@ -23,14 +23,18 @@ description: How to change, test, build and ship NutScan in this repo — the ow
 `apkinfo.py` v1/v2/v3 signatures + hook libs (pure Python) · `scanner.py` collection, scoring,
 deep check, device flags, `failed_checks` · `reference.py` official apps & system baselines the
 shop records · `actions.py` uninstall/disable/revoke/evidence/VT · `report.py` technician
-report + customer certificate · `errors.py` Thai error messages (GUI and CLI) · `gui.py` tkinter
-· `cli.py`. Data lives under `NUTSCAN_HOME` (defaults to the install/exe folder): `data/`,
+report + customer certificate · `errors.py` Thai error messages (GUI and CLI) · `rules.py`
+name/permission category rules · `popups.py` pop-up/adware watcher · `families.py`,
+`reported_apps.py`, `appkind.py` knowledge base ported from the old NutScan · `gui.py` tkinter
+(colours only via `THEMES` names, never hex literals) · `cli.py`. Data lives under `NUTSCAN_HOME` (defaults to the install/exe folder): `data/`,
 `reports/`, `evidence/`, `platform-tools/` — never in git.
 
 ## Testing — do all that apply before saying "it works"
 
 1. `python -m unittest discover -s tests -v` (Python 3.11–3.13). Add a regression test for
-   every bug fixed. Fake phone: `tests/fake_adb.py` (`FAKE_SCENARIO=clean|infected|empty`,
+   every bug fixed. Fake phone: `tests/fake_adb.py` (`FAKE_SCENARIO=clean|infected|shop|empty`; state persists in
+   `FAKE_STATE_FILE` — delete `.fakestate_*.json` before manual runs; `FAKE_DUAL`, `FAKE_STICKY`,
+   `FAKE_DPM_OK`, `FAKE_PULL_FAIL`,
    `FAKE_MANY=N` extra apps, `FAKE_FAIL_ON=<substring>` simulates unplugging,
    `FAKE_STATE=unauthorized`); use `Adb(path=sys.executable, prefix_args=[fake_adb.py])`.
    Keep the fake's output in **real-device formats** (see the android-adb-security skill) —

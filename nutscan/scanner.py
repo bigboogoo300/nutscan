@@ -16,6 +16,7 @@ from .config import (ACCESSIBILITY_TOOLS, AOSP_TEST_KEY_HASHCODES, APPOPS_CHECKE
                      LEVEL_SUSPECT, MIN_SUPPORTED_SDK, PATCH_MAX_AGE_DAYS, SHOWN_PERMS, SMS_PERMS,
                      THRESHOLD_HIGH, THRESHOLD_SUSPECT, TRUSTED_INSTALLERS, WEIGHTS)
 from .reference import compare_baseline
+from .rules import CATEGORY_TO_GROUP, SYSTEM_PREFIXES, category_hits, is_simple_tool, looks_random
 
 APPOPS_CHUNK = 40
 
@@ -44,6 +45,7 @@ class AppResult:
     official_name: str = ""
     impersonates: str = ""
     deep: dict = field(default_factory=dict)
+    categories: list = field(default_factory=list)   # หมวดเสี่ยงจากชื่อแพ็กเกจ (rules.CATEGORY_RULES)
 
     def add(self, key, text, points=None):
         if self.has(key):
@@ -87,6 +89,35 @@ class AppResult:
     def display_name(self):
         return self.official_name or self.package
 
+    @property
+    def behaviour_group(self):
+        """กลุ่มพฤติกรรม (families.GROUP_TH) เพื่อแสดงวิธีจัดการ — ไม่ได้ระบุว่าเป็นตระกูลใด"""
+        if self.level == LEVEL_OK:
+            return None
+        if self.ioc_name:
+            return "stalker"
+        controls = self.has("sms_perm") or self.has("overlay") or self.has("notif_listener")
+        if self.has("official_modified") or self.has("tool_overreach") or \
+                (self.has("accessibility") and not self.from_store and controls):
+            return "bank"
+        for c in self.categories:
+            if c in CATEGORY_TO_GROUP:
+                return CATEGORY_TO_GROUP[c]
+        if any(r.key.startswith("popup_") for r in self.reasons) or (self.has("hidden_icon") and not self.from_store):
+            return "adware"
+        if self.has("accessibility") and not self.from_store:
+            return "spy"
+        return None
+
+    @property
+    def profile(self):
+        from .families import FAMILIES, GROUP_TH, STEPS
+        g = self.behaviour_group
+        if not g:
+            return None
+        return {"group": g, "title": GROUP_TH[g], "steps": list(STEPS[g]),
+                "examples": [f["name"] for f in FAMILIES if f["group"] == g][:4]}
+
     def to_dict(self):
         return {
             "package": self.package, "official_name": self.official_name, "level": self.level,
@@ -96,6 +127,7 @@ class AppResult:
             "reasons": [{"points": r.points, "text": r.text} for r in self.reasons],
             "permissions": [SHOWN_PERMS.get(p, p) for p in self.granted],
             "deep_check": self.deep,
+            "behaviour_group": self.behaviour_group,
         }
 
 
@@ -329,8 +361,12 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
         for i, app in enumerate(candidates):
             step(75 + 23 * i // max(1, len(candidates)), "ตรวจเชิงลึก (ดึง APK) %s..." % app.package)
             deep_check(adb, app, official_db, log)
-            if app.deep.get("error") and "ตรวจเชิงลึก (ดึง APK)" not in failures:
-                failures.append("ตรวจเชิงลึก (ดึง APK)")
+            err = app.deep.get("error", "")
+            if err and _offline(err):          # มือถือหลุด = ผลทั้งเครื่องไม่ครบ
+                if "ตรวจเชิงลึก (ดึง APK)" not in failures:
+                    failures.append("ตรวจเชิงลึก (ดึง APK)")
+            elif err:                          # ดึงไฟล์แอปตัวนี้ไม่ได้ = หมายเหตุเฉพาะแอปนี้
+                app.note("deep_failed", "ตรวจลายเซ็นไม่ได้ (ดึงไฟล์ APK ไม่ได้) — ผลของแอปนี้มาจากสิทธิ์และพฤติกรรมเท่านั้น")
 
     flags = device_flags(adb, device, has_baseline, extra_system)
     if failures:
@@ -341,6 +377,11 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
     apps.sort(key=lambda a: (LEVEL_ORDER[a.level], -a.score, a.package))
     return ScanResult(device=device, flags=flags, apps=apps, extra_system=extra_system,
                       has_baseline=has_baseline, deep_enabled=deep, failed_checks=failures)
+
+
+def _offline(msg):
+    msg = str(msg).lower()
+    return any(x in msg for x in ("offline", "no devices", "device not found", "unauthorized", "closed"))
 
 
 def check_pkg_ok(pkg):
@@ -414,6 +455,21 @@ def score_app(app, iocs, official_db, admins, acc, notif, sms_default, ime, laun
         app.add("restricted_settings", "ผู้ใช้กด 'อนุญาตการตั้งค่าที่จำกัด' ให้แอปที่ลงเอง (Android 13+)")
     if pkg in ime and not app.from_store:
         app.add("keyboard_sideload", "เป็นคีย์บอร์ดที่ลงจากนอกสโตร์ — เห็นทุกอย่างที่พิมพ์")
+    # ---- กฎจากชื่อแพ็กเกจ (นำมาจาก NutScan ตัวเดิม) ----
+    for cid, _words, pts, always, why in category_hits(pkg):
+        app.categories.append(cid)
+        app.add("cat_" + cid, why, pts if (always or not app.from_store) else 0)
+        if cid == "loan" and {"android.permission.READ_CONTACTS", "android.permission.READ_CALL_LOG"} & set(app.granted):
+            app.add("loan_data", "แอปเงินกู้ได้สิทธิ์อ่านรายชื่อ/ประวัติโทร (รูปแบบแอปทวงหนี้ข่มขู่)")
+    controls = [k for k in ("accessibility", "notif_listener", "sms_perm", "overlay", "install_packages") if app.has(k)]
+    if controls and is_simple_tool(pkg):
+        app.add("tool_overreach", "แอปเครื่องมือ (ไฟฉาย/QR/PDF/ล้างเครื่อง) แต่ใช้สิทธิ์ควบคุมเครื่องหรือติดตั้งแอปอื่น "
+                                  "— รูปแบบแอปบังหน้าของ Anatsa/SharkBot")
+    if not app.from_store and not official and pkg.lower().startswith(SYSTEM_PREFIXES):
+        prefix = next(p for p in SYSTEM_PREFIXES if pkg.lower().startswith(p))
+        app.add("fake_system", "ชื่อแพ็กเกจขึ้นต้นแบบแอประบบ (%s) แต่ลงนอกสโตร์ — แอประบบจริงไม่ได้มาแบบนี้" % prefix)
+    if not app.from_store and looks_random(pkg):
+        app.add("random_name", "ชื่อแพ็กเกจเป็นชุดตัวอักษรสุ่ม (ผู้สร้างมัลแวร์มักเปลี่ยนชื่อบ่อย)")
     others = [SHOWN_PERMS[p] for p in app.granted if p not in SMS_PERMS]
     if others:
         app.note("perms", "สิทธิ์อื่นที่ได้รับ: " + ", ".join(others))
@@ -509,6 +565,12 @@ def device_flags(adb, device, has_baseline, extra_system):
             flags.append(DeviceFlag("ok", "แอประบบตรงกับรายการอ้างอิงของรุ่นนี้"))
     else:
         flags.append(DeviceFlag("info", "ยังไม่มีรายการแอประบบอ้างอิงของรุ่นนี้ — บันทึกได้จากเครื่องสะอาดรุ่นเดียวกัน"))
+    if (device.get("tags") or "").strip() == "test-keys":
+        flags.append(DeviceFlag("warn", "เฟิร์มแวร์เซ็นด้วย test-keys (รอมแต่ง/ไม่ผ่านการรับรอง) — เสี่ยงมัลแวร์ฝังเฟิร์มแวร์ "
+                                        "ไม่ควรใช้ทำธุรกรรม"))
+    if (device.get("verifiedboot") or "").strip() in ("orange", "yellow"):
+        flags.append(DeviceFlag("warn", "Bootloader ถูกปลดล็อก (verified boot: %s) — ระบบป้องกันของเครื่องลดลง"
+                                % device["verifiedboot"]))
     if (device.get("brand") or "").lower() == "samsung":
         flags.append(DeviceFlag("info", "Samsung: เปิด Auto Blocker คืนหลังตรวจเสร็จ"))
     flags.append(DeviceFlag("info", "ปิด Developer options / USB debugging ก่อนคืนเครื่อง"))

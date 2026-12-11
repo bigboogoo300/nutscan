@@ -8,7 +8,7 @@ import sys
 from . import actions
 from .adb import Adb, AdbError, download_platform_tools
 from .apkinfo import analyze_apk
-from .config import APP_NAME, APP_VERSION, LEVEL_DANGER, LEVEL_OK
+from .config import APP_NAME, APP_VERSION, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK
 from .errors import friendly_error
 from .ioc import load_ioc, update_ioc
 from .reference import load_official, load_settings, record_baseline, record_official
@@ -60,6 +60,13 @@ def main(argv):
         sp = sub.add_parser(name, help=h)
         sp.add_argument("package")
     sub.add_parser("admin-settings", help="เปิดหน้าผู้ดูแลอุปกรณ์บนมือถือ")
+    p = sub.add_parser("popups", help="หาแอปที่เด้งโฆษณา/ขึ้นหน้าจอเอง (สแกนก่อนแล้วเฝ้าดู)")
+    p.add_argument("--seconds", type=int, default=120, help="เวลาเฝ้าดู (วินาที) ห้ามแตะมือถือระหว่างนี้")
+    sub.add_parser("disabled", help="แสดงแอปที่ปิดใช้งานอยู่")
+    sp = sub.add_parser("enable", help="เปิดใช้งานแอปที่ปิดไว้คืน")
+    sp.add_argument("package")
+    p = sub.add_parser("families", help="ค้นฐานข้อมูลตระกูลมัลแวร์ (48 ตระกูล)")
+    p.add_argument("query", nargs="?", default="")
     sub.add_parser("finish", help="ปิด debugging บนมือถือ (จบงาน)")
     a = ap.parse_args(argv)
 
@@ -69,6 +76,13 @@ def main(argv):
             return 0
         if a.cmd == "update-ioc":
             print("ได้ฐานข้อมูล %d แพ็กเกจ" % len(update_ioc()))
+            return 0
+        if a.cmd == "families":
+            from .families import search
+            for f in search(a.query):
+                print("%s [%s · %s] %s\n  แพร่ทาง: %s\n  วิธีจัดการ: %s%s" % (
+                    f["name"], f["type"], f["severity"], f["does"], f["spread"], f["removal"],
+                    "" if f["verified"] else "\n  (ข้อมูลเดิม ยังไม่ได้ตรวจซ้ำ)"))
             return 0
         if a.cmd == "apk-info":
             for f in a.files:
@@ -115,6 +129,8 @@ def main(argv):
                     r.installer_label))
                 for reason in r.reasons:
                     print("    %s %s" % ("+%d" % reason.points if reason.points else " ·", reason.text))
+                if r.profile and r.level in (LEVEL_DANGER, LEVEL_HIGH):
+                    print("    → เข้าข่าย %s: %s" % (r.profile["title"], " → ".join(r.profile["steps"])))
             counts = res.counts()
             print("\nสรุป: " + "  ".join("%s %d" % kv for kv in counts.items()))
             if a.report:
@@ -143,6 +159,25 @@ def main(argv):
             if not key:
                 raise AdbError("ตั้งค่าตัวแปร VT_API_KEY ก่อน (สมัครฟรีที่ virustotal.com)")
             print(actions.virustotal_check(adb, a.package, key))
+        elif a.cmd == "popups":
+            from .popups import apply_evidence, watch
+            res = scan_device(adb, load_ioc(), load_official(), deep=False, log=lambda *_: None)
+            print("วางมือถือไว้ อย่าแตะ — เฝ้าดู %d วินาที" % a.seconds)
+            ev = watch(adb, a.seconds, progress=lambda p, m: print("\r  " + m, end=""))
+            print()
+            hits = apply_evidence(res, ev)
+            if not hits:
+                print("ไม่พบแอปที่เด้งขึ้นหน้าจอเอง (เฝ้าดู %d รอบ)" % ev.samples)
+            for r in sorted(hits, key=lambda x: -x.score):
+                print("[%s] %s (คะแนน %d)" % (r.level, r.package, r.score))
+                for reason in r.reasons:
+                    if reason.key.startswith("popup_"):
+                        print("    %s %s" % ("+%d" % reason.points if reason.points else " ·", reason.text))
+        elif a.cmd == "disabled":
+            pkgs = actions.list_disabled(adb)
+            print("\n".join(pkgs) if pkgs else "ไม่มีแอปที่ปิดใช้งานอยู่")
+        elif a.cmd == "enable":
+            print(actions.enable_app(adb, a.package))
         elif a.cmd == "admin-settings":
             print(actions.open_device_admin_settings(adb))
         elif a.cmd == "finish":

@@ -11,7 +11,7 @@ import webbrowser
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 
-from . import actions
+from . import actions, appkind, families, popups, reported_apps
 from .adb import Adb, AdbError, download_platform_tools
 from .config import (APP_NAME, APP_VERSION, IS_WINDOWS, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER,
                      LEVEL_SUSPECT)
@@ -24,22 +24,90 @@ from .scanner import deep_check
 # --------------------------------------------------------------------------- #
 #  สีและตัวอักษร
 # --------------------------------------------------------------------------- #
-BRAND = "#0b6e4f"
-BRAND_DARK = "#0a4f3a"
-BRAND_SOFT = "#e3f2ec"
-BG = "#f2f4f7"
-CARD = "#ffffff"
-LINE = "#dde3ea"
-INK = "#1f2933"
-MUTED = "#66727f"
-
-LEVEL_STYLE = {   # สีตัวอักษร, สีพื้นการ์ด, สีพื้นแถวในตาราง
-    LEVEL_DANGER: ("#c62828", "#fdecec", "#fde4e4"),
-    LEVEL_HIGH: ("#d84315", "#fff1e8", "#ffeadd"),
-    LEVEL_SUSPECT: ("#9a6b00", "#fff8e1", "#fff6d6"),
-    LEVEL_OK: ("#2e7d32", "#ecf7ee", "#ffffff"),
+THEMES = {
+    # ธีมเขียว (ค่าเริ่มต้น)
+    "green": dict(
+        BRAND="#0b6e4f", BRAND_DARK="#0a4f3a", BRAND_SOFT="#e3f2ec", BRAND_HOVER="#0d5f46", ACCENT_FG="#ffffff",
+        HEADER_BG="#0b6e4f", HEADER_SUB="#cfe8dd", HEADER_TEXT="#e8f5ef", HEADER_BTN="#0a4f3a",
+        HEADER_BTN_HOVER="#0d5f46", HEADER_BTN_FG="#ffffff", LOGO_BG="#ffffff", LOGO_FG="#0b6e4f",
+        BG="#f2f4f7", CARD="#ffffff", LINE="#dde3ea", INK="#1f2933", MUTED="#66727f",
+        BTN="#e9edf2", BTN_HOVER="#dde3e9", BTN_PRESS="#d5dbe2", BTN_DIS="#f1f3f5", DIS_FG="#a6adb4",
+        DANGER_BG="#fdecec", DANGER_FG="#b71c1c", DANGER_HOVER="#f8d3d3", SOFT_FG="#0a4f3a", SOFT_HOVER="#cfe8dd",
+        FIELD="#ffffff", SELECT="#cfe3f7", HEAD_BG="#eef2f6", HEAD_HOVER="#e3e9ef", TROUGH="#e3e8ed",
+        LOG_BG="#1e2a2f", LOG_FG="#d6e2e7", STEP_OFF="#e6eaee", STEP_OFF_FG="#8a949e", STEP_SEP="#a6adb4",
+        DOT_OFF="#b0b7be", DOT_OK="#2e7d32", DOT_WARN="#e0a800", TIP_BG="#263238",
+        LEVEL_STYLE={LEVEL_DANGER: ("#c62828", "#fdecec", "#fde4e4"), LEVEL_HIGH: ("#d84315", "#fff1e8", "#ffeadd"),
+                     LEVEL_SUSPECT: ("#9a6b00", "#fff8e1", "#fff6d6"), LEVEL_OK: ("#2e7d32", "#ecf7ee", "#ffffff")},
+        FLAG_COLORS={"high": "#c62828", "warn": "#d84315", "info": "#66727f", "ok": "#2e7d32"}),
+    # ธีมส้ม-ดำ (สีเดียวกับ NutScan ตัวเดิม)
+    "orange": dict(
+        BRAND="#FF7A00", BRAND_DARK="#CC6200", BRAND_SOFT="#33240f", BRAND_HOVER="#e86e00", ACCENT_FG="#0D0D0D",
+        HEADER_BG="#0D0D0D", HEADER_SUB="#FFB060", HEADER_TEXT="#F2F2F2", HEADER_BTN="#262626",
+        HEADER_BTN_HOVER="#333333", HEADER_BTN_FG="#F2F2F2", LOGO_BG="#FF7A00", LOGO_FG="#0D0D0D",
+        BG="#121212", CARD="#1F1F1F", LINE="#2E2E2E", INK="#F2F2F2", MUTED="#9A9A9A",
+        BTN="#2A2A2A", BTN_HOVER="#353535", BTN_PRESS="#404040", BTN_DIS="#1A1A1A", DIS_FG="#5C5C5C",
+        DANGER_BG="#3A1717", DANGER_FG="#FF6B6B", DANGER_HOVER="#4A1D1D", SOFT_FG="#FFB060", SOFT_HOVER="#44301a",
+        FIELD="#262626", SELECT="#4A3215", HEAD_BG="#262626", HEAD_HOVER="#303030", TROUGH="#2A2A2A",
+        LOG_BG="#0A0A0A", LOG_FG="#CFCFCF", STEP_OFF="#262626", STEP_OFF_FG="#7A7A7A", STEP_SEP="#5C5C5C",
+        DOT_OFF="#5C5C5C", DOT_OK="#3DDC84", DOT_WARN="#FFC107", TIP_BG="#333333",
+        LEVEL_STYLE={LEVEL_DANGER: ("#FF6B6B", "#3A1A1A", "#2D1515"), LEVEL_HIGH: ("#FF9A4D", "#3A2614", "#2D1D10"),
+                     LEVEL_SUSPECT: ("#FFD54F", "#38321A", "#2B2614"), LEVEL_OK: ("#3DDC84", "#173326", "#1F1F1F")},
+        FLAG_COLORS={"high": "#FF6B6B", "warn": "#FF9A4D", "info": "#9A9A9A", "ok": "#3DDC84"}),
 }
-FLAG_STYLE = {"high": ("⚠", "#c62828"), "warn": ("!", "#d84315"), "info": ("•", MUTED), "ok": ("✓", "#2e7d32")}
+THEME_NAMES = {"green": "เขียว", "orange": "ส้ม-ดำ"}
+FLAG_ICONS = {"high": "⚠", "warn": "!", "info": "•", "ok": "✓"}
+
+
+# ชื่อสีที่ใช้ทั้งไฟล์ (ค่าจริงมาจาก apply_theme)
+BRAND = THEMES["green"]["BRAND"]
+BRAND_DARK = THEMES["green"]["BRAND_DARK"]
+BRAND_SOFT = THEMES["green"]["BRAND_SOFT"]
+BRAND_HOVER = THEMES["green"]["BRAND_HOVER"]
+ACCENT_FG = THEMES["green"]["ACCENT_FG"]
+HEADER_BG = THEMES["green"]["HEADER_BG"]
+HEADER_SUB = THEMES["green"]["HEADER_SUB"]
+HEADER_TEXT = THEMES["green"]["HEADER_TEXT"]
+HEADER_BTN = THEMES["green"]["HEADER_BTN"]
+HEADER_BTN_HOVER = THEMES["green"]["HEADER_BTN_HOVER"]
+HEADER_BTN_FG = THEMES["green"]["HEADER_BTN_FG"]
+LOGO_BG = THEMES["green"]["LOGO_BG"]
+LOGO_FG = THEMES["green"]["LOGO_FG"]
+BG = THEMES["green"]["BG"]
+CARD = THEMES["green"]["CARD"]
+LINE = THEMES["green"]["LINE"]
+INK = THEMES["green"]["INK"]
+MUTED = THEMES["green"]["MUTED"]
+BTN = THEMES["green"]["BTN"]
+BTN_HOVER = THEMES["green"]["BTN_HOVER"]
+BTN_PRESS = THEMES["green"]["BTN_PRESS"]
+BTN_DIS = THEMES["green"]["BTN_DIS"]
+DIS_FG = THEMES["green"]["DIS_FG"]
+DANGER_BG = THEMES["green"]["DANGER_BG"]
+DANGER_FG = THEMES["green"]["DANGER_FG"]
+DANGER_HOVER = THEMES["green"]["DANGER_HOVER"]
+SOFT_FG = THEMES["green"]["SOFT_FG"]
+SOFT_HOVER = THEMES["green"]["SOFT_HOVER"]
+FIELD = THEMES["green"]["FIELD"]
+SELECT = THEMES["green"]["SELECT"]
+HEAD_BG = THEMES["green"]["HEAD_BG"]
+HEAD_HOVER = THEMES["green"]["HEAD_HOVER"]
+TROUGH = THEMES["green"]["TROUGH"]
+LOG_BG = THEMES["green"]["LOG_BG"]
+LOG_FG = THEMES["green"]["LOG_FG"]
+STEP_OFF = THEMES["green"]["STEP_OFF"]
+STEP_OFF_FG = THEMES["green"]["STEP_OFF_FG"]
+STEP_SEP = THEMES["green"]["STEP_SEP"]
+DOT_OFF = THEMES["green"]["DOT_OFF"]
+DOT_OK = THEMES["green"]["DOT_OK"]
+DOT_WARN = THEMES["green"]["DOT_WARN"]
+TIP_BG = THEMES["green"]["TIP_BG"]
+LEVEL_STYLE = THEMES["green"]["LEVEL_STYLE"]
+FLAG_COLORS = THEMES["green"]["FLAG_COLORS"]
+
+
+def apply_theme(name):
+    """ตั้งชุดสีทั้งโปรแกรม (เรียกก่อนสร้างหน้าต่าง)"""
+    globals().update(THEMES.get(name) or THEMES["green"])
 
 STEPS = ("เชื่อมต่อมือถือ", "สแกน", "จัดการแอป", "ใบผลตรวจ & จบงาน")
 
@@ -113,7 +181,7 @@ class ToolTip:
         self.tip = tk.Toplevel(self.widget)
         self.tip.wm_overrideredirect(True)
         self.tip.wm_geometry("+%d+%d" % (x, y))
-        tk.Label(self.tip, text=self.text, font=self.font, bg="#263238", fg="white", padx=10, pady=6,
+        tk.Label(self.tip, text=self.text, font=self.font, bg=TIP_BG, fg="#ffffff", padx=10, pady=6,
                  justify="left", wraplength=340).pack()
 
     def _hide(self, _e=None):
@@ -177,40 +245,64 @@ class NutScanApp:
         s.configure("Card.TLabel", background=CARD)
         s.configure("Muted.TLabel", background=CARD, foreground=MUTED, font=self.f_small)
         s.configure("H.TLabel", background=CARD, font=self.f_h)
-        s.configure("TButton", padding=(9, 5), background="#e9edf2", bordercolor=LINE, lightcolor="#e9edf2",
-                    darkcolor="#e9edf2", focuscolor="#e9edf2", relief="flat")
-        s.map("TButton", background=[("disabled", "#f1f3f5"), ("pressed", "#d5dbe2"), ("active", "#dde3e9")],
-              foreground=[("disabled", "#a6adb4")])
-        for name, bg, fg, act in (("Accent", BRAND, "white", BRAND_DARK), ("Danger", "#fdecec", "#b71c1c", "#f8d3d3"),
-                                  ("Soft", BRAND_SOFT, BRAND_DARK, "#cfe8dd")):
+        s.configure("TButton", padding=(9, 5), background=BTN, foreground=INK, bordercolor=LINE, lightcolor=BTN,
+                    darkcolor=BTN, focuscolor=BTN, relief="flat")
+        s.map("TButton", background=[("disabled", BTN_DIS), ("pressed", BTN_PRESS), ("active", BTN_HOVER)],
+              foreground=[("disabled", DIS_FG)])
+        for name, bg, fg, act in (("Accent", BRAND, ACCENT_FG, BRAND_DARK), ("Danger", DANGER_BG, DANGER_FG, DANGER_HOVER),
+                                  ("Soft", BRAND_SOFT, SOFT_FG, SOFT_HOVER)):
             s.configure(name + ".TButton", background=bg, foreground=fg, lightcolor=bg, darkcolor=bg,
                         bordercolor=bg, focuscolor=bg, font=self.f_bold)
-            s.map(name + ".TButton", background=[("disabled", "#eef0f2"), ("pressed", act), ("active", act)],
-                  foreground=[("disabled", "#a6adb4")])
+            s.map(name + ".TButton", background=[("disabled", BTN_DIS), ("pressed", act), ("active", act)],
+                  foreground=[("disabled", DIS_FG)])
         s.configure("Big.Accent.TButton", padding=(18, 8), font=(self.f_h[0], 12, "bold"))
-        s.configure("Header.TButton", background=BRAND_DARK, foreground="white", lightcolor=BRAND_DARK,
+        s.configure("Header.TButton", background=HEADER_BTN, foreground=HEADER_BTN_FG, lightcolor=HEADER_BTN,
                     darkcolor=BRAND_DARK, bordercolor=BRAND_DARK, focuscolor=BRAND_DARK, padding=(10, 4))
-        s.map("Header.TButton", background=[("active", "#0d5f46"), ("pressed", "#083d2d")])
+        s.map("Header.TButton", background=[("active", HEADER_BTN_HOVER), ("pressed", HEADER_BTN_HOVER)])
         s.configure("Link.TButton", background=CARD, foreground=BRAND, lightcolor=CARD, darkcolor=CARD,
                     bordercolor=CARD, focuscolor=CARD, padding=(2, 2))
         s.map("Link.TButton", background=[("active", CARD)], foreground=[("active", BRAND_DARK)])
-        s.configure("TMenubutton", padding=(10, 5), background="#e9edf2", bordercolor="#e9edf2",
-                    lightcolor="#e9edf2", darkcolor="#e9edf2", arrowcolor=INK, relief="flat", font=self.f_bold)
-        s.map("TMenubutton", background=[("active", "#dde3e9"), ("pressed", "#d5dbe2")])
+        s.configure("TMenubutton", padding=(10, 5), background=BTN, foreground=INK, bordercolor=BTN,
+                    lightcolor=BTN, darkcolor=BTN, arrowcolor=INK, relief="flat", font=self.f_bold)
+        s.map("TMenubutton", background=[("active", BTN_HOVER), ("pressed", BTN_PRESS)])
         s.configure("Card.TCheckbutton", background=CARD)
         s.map("Card.TCheckbutton", background=[("active", CARD)])
         s.configure("TCheckbutton", background=BG)
         s.map("TCheckbutton", background=[("active", BG)])
-        s.configure("Brand.Horizontal.TProgressbar", background=BRAND, troughcolor="#e3e8ed", bordercolor="#e3e8ed",
+        s.configure("Brand.Horizontal.TProgressbar", background=BRAND, troughcolor=TROUGH, bordercolor=TROUGH,
                     lightcolor=BRAND, darkcolor=BRAND)
         s.configure("Treeview", rowheight=30, background=CARD, fieldbackground=CARD, bordercolor=LINE,
                     font=self.f_base)
-        s.map("Treeview", background=[("selected", "#cfe3f7")], foreground=[("selected", INK)])
-        s.configure("Treeview.Heading", font=self.f_bold, background="#eef2f6", foreground=MUTED, relief="flat",
+        s.map("Treeview", background=[("selected", SELECT)], foreground=[("selected", INK)])
+        s.configure("Treeview.Heading", font=self.f_bold, background=HEAD_BG, foreground=MUTED, relief="flat",
                     padding=(6, 6))
-        s.map("Treeview.Heading", background=[("active", "#e3e9ef")])
-        s.configure("TEntry", padding=(6, 4), fieldbackground="white", bordercolor=LINE)
-        s.configure("TCombobox", padding=(6, 4), fieldbackground="white", bordercolor=LINE)
+        s.map("Treeview.Heading", background=[("active", HEAD_HOVER)])
+        s.configure("TEntry", padding=(6, 4), fieldbackground=FIELD, foreground=INK, insertcolor=INK, bordercolor=LINE,
+                    lightcolor=FIELD, darkcolor=FIELD)
+        s.configure("TCombobox", padding=(6, 4), fieldbackground=FIELD, foreground=INK, bordercolor=LINE,
+                    arrowcolor=INK, background=BTN, lightcolor=FIELD, darkcolor=FIELD)
+        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", INK)],
+              selectbackground=[("readonly", FIELD)], selectforeground=[("readonly", INK)])
+        s.configure("TCheckbutton", foreground=INK, indicatorbackground=FIELD, indicatorforeground=INK)
+        s.configure("Card.TCheckbutton", foreground=INK, indicatorbackground=FIELD, indicatorforeground=INK)
+        for orient in ("Vertical", "Horizontal"):
+            s.configure(orient + ".TScrollbar", background=BTN, troughcolor=CARD, bordercolor=LINE, arrowcolor=INK,
+                        lightcolor=BTN, darkcolor=BTN)
+        s.configure("TPanedwindow", background=BG)
+        s.configure("TNotebook", background=CARD, bordercolor=LINE, tabmargins=(0, 0, 0, 0))
+        s.configure("TNotebook.Tab", background=BTN, foreground=MUTED, padding=(12, 5), bordercolor=LINE,
+                    lightcolor=BTN, font=self.f_bold)
+        s.map("TNotebook.Tab", background=[("selected", BRAND)], foreground=[("selected", ACCENT_FG)],
+              lightcolor=[("selected", BRAND)])
+        s.configure("Sash", sashthickness=6, background=BG, lightcolor=BG, bordercolor=BG)
+        r.option_add("*TCombobox*Listbox.background", FIELD)
+        r.option_add("*TCombobox*Listbox.foreground", INK)
+        r.option_add("*TCombobox*Listbox.selectBackground", SELECT)
+        r.option_add("*TCombobox*Listbox.selectForeground", INK)
+        r.option_add("*Menu.background", CARD)
+        r.option_add("*Menu.foreground", INK)
+        r.option_add("*Menu.activeBackground", SELECT)
+        r.option_add("*Menu.activeForeground", INK)
 
     def _card(self, parent, title=None, **pack):
         outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=LINE)
@@ -264,21 +356,23 @@ class NutScanApp:
         r.bind("<F5>", lambda e: self.do_scan())
 
     def _build_header(self):
-        h = tk.Frame(self.root, bg=BRAND, height=56)
+        h = tk.Frame(self.root, bg=HEADER_BG, height=56)
         h.pack(fill="x")
-        logo = tk.Canvas(h, width=40, height=40, bg=BRAND, highlightthickness=0)
+        logo = tk.Canvas(h, width=40, height=40, bg=HEADER_BG, highlightthickness=0)
         logo.pack(side="left", padx=(16, 10), pady=8)
-        logo.create_rectangle(2, 2, 38, 38, fill="white", outline="white")
-        logo.create_text(20, 21, text="N", fill=BRAND, font=(self.f_title[0], 20, "bold"))
-        titles = tk.Frame(h, bg=BRAND)
+        logo.create_rectangle(2, 2, 38, 38, fill=LOGO_BG, outline=LOGO_BG)
+        logo.create_text(20, 21, text="N", fill=LOGO_FG, font=(self.f_title[0], 20, "bold"))
+        titles = tk.Frame(h, bg=HEADER_BG)
         titles.pack(side="left")
-        tk.Label(titles, text="NutScan", font=self.f_title, bg=BRAND, fg="white").pack(anchor="w")
-        tk.Label(titles, text="ตรวจแอปดูดเงินและมัลแวร์บนมือถือ Android", font=self.f_small, bg=BRAND,
-                 fg="#cfe8dd").pack(anchor="w")
+        tk.Label(titles, text="NutScan", font=self.f_title, bg=HEADER_BG, fg=HEADER_TEXT).pack(anchor="w")
+        tk.Label(titles, text="ตรวจแอปดูดเงินและมัลแวร์บนมือถือ Android", font=self.f_small, bg=HEADER_BG,
+                 fg=HEADER_SUB).pack(anchor="w")
         self._btn(h, "ตั้งค่าร้าน", self.edit_settings, "Header.TButton", side="right", padx=(4, 16))
         self._btn(h, "ขั้นตอนช่าง", lambda: self.info_window("ขั้นตอนช่าง", STEPS_HELP), "Header.TButton",
                   side="right", padx=4)
-        self.shop_label = tk.Label(h, text="", font=self.f_base, bg=BRAND, fg="#e8f5ef")
+        self._btn(h, "📚 ตระกูลมัลแวร์", self.families_window, "Header.TButton",
+                  tip="ค้นข้อมูลตระกูลมัลแวร์ 48 ตระกูล และชื่อแอปบังหน้าที่ถูกรายงาน 41 ชื่อ", side="right", padx=4)
+        self.shop_label = tk.Label(h, text="", font=self.f_base, bg=HEADER_BG, fg=HEADER_TEXT)
         self.shop_label.pack(side="right", padx=12)
         self._refresh_shop_label()
 
@@ -291,7 +385,7 @@ class NutScanApp:
             lbl.pack(side="left")
             self.step_labels.append(lbl)
             if i < len(STEPS) - 1:
-                tk.Label(bar, text="›", font=self.f_h, bg=BG, fg="#a6adb4").pack(side="left", padx=6)
+                tk.Label(bar, text="›", font=self.f_h, bg=BG, fg=STEP_SEP).pack(side="left", padx=6)
         self.hint_var = tk.StringVar()
         ttk.Label(bar, textvariable=self.hint_var, foreground=MUTED).pack(side="right")
 
@@ -302,7 +396,7 @@ class NutScanApp:
         st.pack(fill="x", pady=(0, 4))
         self.dot = tk.Canvas(st, width=12, height=12, bg=CARD, highlightthickness=0)
         self.dot.pack(side="left", padx=(0, 6))
-        self.dot_item = self.dot.create_oval(1, 1, 11, 11, fill="#b0b7be", outline="")
+        self.dot_item = self.dot.create_oval(1, 1, 11, 11, fill=DOT_OFF, outline="")
         self.conn_var = tk.StringVar(value="ยังไม่ได้เชื่อมต่อ")
         ttk.Label(st, textvariable=self.conn_var, style="Card.TLabel", font=self.f_bold).pack(side="left")
         self.device_var = tk.StringVar()
@@ -344,16 +438,19 @@ class NutScanApp:
                              style="Card.TCheckbutton")
         cb.pack(anchor="w", pady=(6, 0))
         ToolTip(cb, "ดึงไฟล์แอปที่น่าสงสัยมาตรวจลายเซ็นและไลบรารี hook — แนะนำให้เปิดไว้", self.f_small)
+        self.popup_btn = self._btn(c, "🔔 หาแอปที่เด้งโฆษณาเอง", self.act_popups, "Soft.TButton", kind="result",
+                                   tip="เฝ้าดูหน้าจอ 1–5 นาทีขณะไม่มีใครแตะมือถือ เพื่อจับแอปที่เด้งขึ้นมาเอง",
+                                   fill="x", pady=(6, 0))
         ttk.Progressbar(c, variable=self.progress_var, maximum=100, style="Brand.Horizontal.TProgressbar").pack(
             fill="x", pady=(6, 2))
         ttk.Label(c, textvariable=self.status_var, style="Muted.TLabel", wraplength=290).pack(anchor="w")
 
         # ---- สถานะเครื่อง ----
         c = self._card(left, "สถานะเครื่อง", fill="both", expand=True, pady=(8, 0))
-        self.flagbox = tk.Text(c, wrap="word", bd=0, highlightthickness=0, bg=CARD, font=self.f_small, height=6, cursor="arrow",
+        self.flagbox = tk.Text(c, wrap="word", bd=0, highlightthickness=0, bg=CARD, fg=INK, font=self.f_small, height=6, cursor="arrow",
                                padx=0, pady=0, spacing1=2, spacing3=4)
         self.flagbox.pack(fill="both", expand=True)
-        for sev, (_icon, color) in FLAG_STYLE.items():
+        for sev, color in FLAG_COLORS.items():
             self.flagbox.tag_configure(sev, foreground=color, lmargin2=16)
         self._set_text(self.flagbox, [("ยังไม่ได้สแกน", "info")])
 
@@ -395,9 +492,9 @@ class NutScanApp:
         pane = ttk.PanedWindow(right, orient="horizontal")
         pane.pack(fill="both", expand=True)
         tf = tk.Frame(pane, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-        cols = ("ระดับ", "คะแนน", "แอป", "ติดตั้งจาก", "เหตุผลหลัก")
+        cols = ("ระดับ", "คะแนน", "แอป", "ประเภท", "ติดตั้งจาก", "เหตุผลหลัก")
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="browse")
-        for c, w, anchor in zip(cols, (80, 70, 230, 140, 300), ("w", "center", "w", "w", "w")):
+        for c, w, anchor in zip(cols, (80, 64, 220, 120, 130, 290), ("w", "center", "w", "w", "w", "w")):
             self.tree.heading(c, text=c, anchor=anchor)
             self.tree.column(c, width=w, minwidth=50, anchor=anchor, stretch=(c in ("แอป", "เหตุผลหลัก")))
         for level, (fg, _soft, row) in LEVEL_STYLE.items():
@@ -408,7 +505,7 @@ class NutScanApp:
         sb.pack(side="right", fill="y")
         pane.add(tf, weight=3)
         df = tk.Frame(pane, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-        self.detail = tk.Text(df, wrap="word", width=40, bd=0, highlightthickness=0, bg=CARD, padx=14, pady=12, font=self.f_base,
+        self.detail = tk.Text(df, wrap="word", width=40, bd=0, highlightthickness=0, bg=CARD, fg=INK, padx=14, pady=12, font=self.f_base,
                               cursor="arrow", spacing1=1, spacing3=3)
         self.detail.pack(fill="both", expand=True)
         self.detail.tag_configure("title", font=self.f_h)
@@ -417,7 +514,7 @@ class NutScanApp:
         self.detail.tag_configure("mono", font=("Courier New", 9), foreground=MUTED)
         for level, (fg, soft, _row) in LEVEL_STYLE.items():
             self.detail.tag_configure("lv_" + level, foreground=fg, background=soft, font=self.f_bold)
-        self.detail.tag_configure("pts", foreground="#b71c1c", font=self.f_bold)
+        self.detail.tag_configure("pts", foreground=DANGER_FG, font=self.f_bold)
         self.detail.tag_configure("note", foreground=MUTED)
         self.detail.tag_configure("reason", lmargin1=0, lmargin2=30)
         pane.add(df, weight=2)
@@ -436,6 +533,9 @@ class NutScanApp:
         more = ttk.Menubutton(g1, text="เพิ่มเติม")
         more.pack(side="right")        # จองที่ให้เมนูก่อน ปุ่มอื่นจะไม่ดันจนหาย
         m = tk.Menu(more, tearoff=False, font=self.f_base)
+        m.add_command(label="🔔 หาแอปที่เด้งโฆษณาเอง", command=self.act_popups)
+        m.add_command(label="⛔ แอปที่ปิดใช้งานอยู่ / เปิดคืน", command=self.disabled_window)
+        m.add_separator()
         m.add_command(label="■ หยุดแอป", command=lambda: self.app_action(actions.force_stop, "หยุดแอป"))
         m.add_command(label="🔎 ตรวจกับ VirusTotal", command=self.act_vt)
         m.add_command(label="📱 เปิดหน้าข้อมูลแอปบนมือถือ",
@@ -478,7 +578,8 @@ class NutScanApp:
         hidden = tk.Frame(inner, bg=CARD)
         for text, cmd in (("🔎 VirusTotal", self.act_vt), ("📋 บันทึกแอประบบของรุ่นนี้", self.act_record_baseline),
                           ("⭐ บันทึกเป็นแอปทางการ", self.act_record_official),
-                          ("■ หยุดแอป", lambda: self.app_action(actions.force_stop, "หยุดแอป"))):
+                          ("■ หยุดแอป", lambda: self.app_action(actions.force_stop, "หยุดแอป")),
+                          ("⛔ แอปที่ปิดใช้งานอยู่", self.disabled_window)):
             ttk.Button(hidden, text=text, command=cmd)
 
     def _build_footer(self):
@@ -490,7 +591,7 @@ class NutScanApp:
         self.log_btn.pack(side="left")
         self.last_log = tk.StringVar()
         ttk.Label(top, textvariable=self.last_log, foreground=MUTED).pack(side="left", padx=10)
-        self.logbox = tk.Text(f, height=6, state="disabled", background="#1e2a2f", foreground="#d6e2e7", bd=0,
+        self.logbox = tk.Text(f, height=6, state="disabled", background=LOG_BG, foreground=LOG_FG, bd=0,
                               padx=8, pady=6, font=self.f_small)
 
     # ------------------------------------------------------------------ #
@@ -550,16 +651,16 @@ class NutScanApp:
         if not self.adb.path:
             if not self.adb_btn.winfo_ismapped():
                 self.adb_btn.pack(fill="x", pady=(6, 0))
-            self.dot.itemconfigure(self.dot_item, fill="#e0a800")
+            self.dot.itemconfigure(self.dot_item, fill=DOT_WARN)
             self.conn_var.set("ยังไม่มี ADB — กดดาวน์โหลด ADB")
         elif has_device:
             self.adb_btn.pack_forget()
-            self.dot.itemconfigure(self.dot_item, fill="#2e7d32")
+            self.dot.itemconfigure(self.dot_item, fill=DOT_OK)
             parts = self.device_var.get().split("]", 1)
             self.conn_var.set("เชื่อมต่อแล้ว " + (parts[1].strip() if len(parts) > 1 else ""))
         else:
             self.adb_btn.pack_forget()
-            self.dot.itemconfigure(self.dot_item, fill="#b0b7be")
+            self.dot.itemconfigure(self.dot_item, fill=DOT_OFF)
             self.conn_var.set("ยังไม่ได้เชื่อมต่อ")
         for b in self.app_buttons:
             b.state(["!disabled"] if has_app and not self.busy else ["disabled"])
@@ -574,9 +675,9 @@ class NutScanApp:
             if i < step:
                 lbl.configure(bg=BRAND_SOFT, fg=BRAND_DARK, text="  ✓  %s  " % STEPS[i])
             elif i == step:
-                lbl.configure(bg=BRAND, fg="white", text="  %d  %s  " % (i + 1, STEPS[i]))
+                lbl.configure(bg=BRAND, fg=ACCENT_FG, text="  %d  %s  " % (i + 1, STEPS[i]))
             else:
-                lbl.configure(bg="#e6eaee", fg="#8a949e", text="  %d  %s  " % (i + 1, STEPS[i]))
+                lbl.configure(bg=STEP_OFF, fg=STEP_OFF_FG, text="  %d  %s  " % (i + 1, STEPS[i]))
 
     # ------------------------------------------------------------------ #
     def log(self, msg):
@@ -622,7 +723,7 @@ class NutScanApp:
         w = tk.Toplevel(self.root)
         w.title(title)
         w.configure(bg=CARD)
-        t = tk.Text(w, wrap="word", width=78, height=30, padx=16, pady=14, font=self.f_base, bd=0, bg=CARD,
+        t = tk.Text(w, wrap="word", width=78, height=30, padx=16, pady=14, font=self.f_base, bd=0, bg=CARD, fg=INK,
                     spacing1=2, spacing3=2)
         t.insert("1.0", text)
         t.tag_add("first", "1.0", "1.end")
@@ -750,7 +851,7 @@ class NutScanApp:
     def fill_flags(self):
         parts = []
         for f in self.result.flags:
-            icon, _color = FLAG_STYLE[f.severity]
+            icon = FLAG_ICONS[f.severity]
             parts.append(("%s  %s\n" % (icon, f.text), f.severity))
         self._set_text(self.flagbox, parts)
 
@@ -775,7 +876,9 @@ class NutScanApp:
             main = [r for r in a.reasons if r.points] or a.reasons
             short = max(main, key=lambda r: r.points).text if main else "-"
             name = a.package + (("  (%s)" % a.official_name) if a.official_name else "")
-            self.tree.insert("", "end", values=(a.level, a.score, name, a.installer_label, short), tags=(a.level,))
+            k = appkind.kind_of(a.package, hidden=a.has("hidden_icon"))
+            self.tree.insert("", "end", values=(a.level, a.score, name, "%s %s" % (k[1], k[2]), a.installer_label, short),
+                             tags=(a.level,))
             shown += 1
         parts = []
         if self.level_filter:
@@ -791,9 +894,12 @@ class NutScanApp:
         a = self.result.find(self.tree.item(sel[0], "values")[2].split("  ")[0])
         if not a:
             return
-        parts = [(a.official_name or a.package, "title"), ("\n", None)]
-        if a.official_name:
+        friendly = a.official_name or appkind.friendly(a.package)
+        k = appkind.kind_of(a.package, hidden=a.has("hidden_icon"))
+        parts = [(friendly or a.package, "title"), ("\n", None)]
+        if friendly:
             parts.append((a.package + "\n", "muted"))
+        parts.append(("%s %s\n" % (k[1], k[2]), "muted"))
         parts += [("  %s · %d คะแนน  " % (a.level, a.score), "lv_" + a.level), ("\n\n", None),
                   ("ติดตั้งจาก  ", "muted"), (a.installer_label + "\n", None),
                   ("เวอร์ชัน  ", "muted"), ((a.version or "-") + "\n", None),
@@ -804,6 +910,11 @@ class NutScanApp:
             parts.append((r.text + "\n", "reason"))
         if not a.reasons:
             parts.append(("ไม่พบสิ่งผิดปกติ\n", "note"))
+        prof = a.profile
+        if prof:
+            parts += [("วิธีจัดการ — เข้าข่าย%s\n" % prof["title"], "head")]
+            parts += [("%d. %s\n" % (i, st), "reason") for i, st in enumerate(prof["steps"], 1)]
+            parts.append(("ตัวอย่างตระกูลในกลุ่มนี้: %s (ไม่ได้ระบุว่าเป็นตระกูลใด)\n" % ", ".join(prof["examples"]), "note"))
         if a.deep.get("certs"):
             c = a.deep["certs"][0]
             parts += [("ตรวจเชิงลึก\n", "head"), ("ลายเซ็น %s\n" % "/".join(a.deep.get("schemes", [])), None),
@@ -920,6 +1031,160 @@ class NutScanApp:
         self.log("บันทึกรายงานช่าง: %s (+ .csv .json)" % path)
         webbrowser.open(Path(path).as_uri())
 
+    def act_popups(self):
+        if not self.result:
+            messagebox.showinfo(APP_NAME, "สแกนก่อน แล้วค่อยหาแอปที่เด้งโฆษณา")
+            return
+        secs = simpledialog.askinteger(
+            APP_NAME, "เฝ้าดูหน้าจอกี่วินาที? (แนะนำ 120–300)\n\nวางมือถือไว้เฉยๆ อย่าแตะจนกว่าจะเสร็จ\n"
+                      "ใส่ 0 = ดูครั้งเดียว + อ่านประวัติจากระบบ", initialvalue=120, minvalue=0, maxvalue=600,
+            parent=self.root)
+        if secs is None:
+            return
+
+        def work():
+            return popups.watch(self.device(), secs, progress=lambda p, m: self.root.after(
+                0, lambda: (self.progress_var.set(p), self.status_var.set(m))))
+
+        def done(ev):
+            hits = popups.apply_evidence(self.result, ev)
+            self.fill_tree()
+            msg = ("พบแอปที่ขึ้นหน้าจอเอง %d แอป: %s\n\nดูหลักฐานได้ที่ช่องรายละเอียด (หัวข้อ 'เหตุผล')"
+                   % (len(hits), ", ".join(a.package for a in hits))) if hits else \
+                "ไม่พบแอปที่เด้งขึ้นหน้าจอเอง (เฝ้าดู %d รอบ)\nถ้าลูกค้ายังเจอโฆษณาเด้ง ลองเฝ้าดูนานขึ้น" % ev.samples
+            self.log(msg.splitlines()[0])
+            messagebox.showinfo(APP_NAME, msg)
+        self.run_bg(work, done, "กำลังเฝ้าดูหน้าจอ — อย่าแตะมือถือ...")
+
+    def _dialog(self, title, size="640x440"):
+        w = tk.Toplevel(self.root)
+        w.title(title)
+        w.configure(bg=CARD)
+        w.geometry(size)
+        w.transient(self.root)
+        return w
+
+    def disabled_window(self):
+        def work():
+            return actions.list_disabled(self.device())
+
+        def done(pkgs):
+            w = self._dialog("แอปที่ปิดใช้งานอยู่", "520x380")
+            box = tk.Frame(w, bg=CARD)
+            box.pack(fill="both", expand=True, padx=16, pady=14)
+            ttk.Label(box, text="แอปที่ปิดใช้งานอยู่ (%d แอป)" % len(pkgs), style="H.TLabel").pack(anchor="w")
+            ttk.Label(box, text="เลือกแอปแล้วกด เปิดใช้งานคืน ถ้าปิดผิดตัว", style="Muted.TLabel").pack(anchor="w",
+                                                                                                    pady=(0, 8))
+            lb = tk.Listbox(box, font=self.f_base, bg=FIELD, fg=INK, selectbackground=SELECT, selectforeground=INK,
+                            highlightthickness=1, highlightbackground=LINE, bd=0, activestyle="none")
+            for p in pkgs:
+                lb.insert("end", p)
+            lb.pack(fill="both", expand=True)
+
+            def enable():
+                sel = lb.curselection()
+                if not sel:
+                    return
+                pkg = lb.get(sel[0])
+
+                def fin(m):
+                    self.log(m)
+                    self.log_actions.add("เปิดใช้งานคืน", pkg, m)
+                    lb.delete(sel[0])
+                self.run_bg(lambda: actions.enable_app(self.device(), pkg), fin, "กำลังเปิดใช้งานคืน...")
+            btns = tk.Frame(box, bg=CARD)
+            btns.pack(fill="x", pady=(10, 0))
+            ttk.Button(btns, text="ปิด", command=w.destroy).pack(side="right")
+            ttk.Button(btns, text="✅ เปิดใช้งานคืน", command=enable, style="Accent.TButton").pack(side="right", padx=6)
+        self.run_bg(work, done, "กำลังอ่านรายชื่อแอปที่ปิดใช้งาน...")
+
+    def families_window(self):
+        w = self._dialog("ฐานข้อมูลตระกูลมัลแวร์", "1000x600")
+        top = tk.Frame(w, bg=CARD)
+        top.pack(fill="x", padx=14, pady=(12, 6))
+        ttk.Label(top, text="ค้นหา", style="Card.TLabel").pack(side="left")
+        q = tk.StringVar()
+        ttk.Entry(top, textvariable=q, width=36).pack(side="left", padx=8)
+        ttk.Label(top, text="ข้อมูลอ้างอิงจาก NutScan ตัวเดิม — ✔ มีรายงานอ้างอิง · ? ความรู้เดิม ยังไม่ได้ตรวจซ้ำ",
+                  style="Muted.TLabel").pack(side="left", padx=8)
+        nb = ttk.Notebook(w)
+        nb.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        tabs = {}
+        for key, title, cols, widths in (
+                ("fam", "ตระกูลมัลแวร์ (%d)" % families.count(), ("ชื่อ", "ประเภท", "ระดับ", "แพลตฟอร์ม", "ที่มา"),
+                 (180, 200, 70, 90, 40)),
+                ("rep", "ชื่อแอปบังหน้าที่ถูกรายงาน (%d)" % reported_apps.count(),
+                 ("ชื่อที่เห็นบนมือถือ", "หมวด", "มัลแวร์ที่ปล่อย", "หมายเหตุ"), (240, 160, 120, 260))):
+            pane = ttk.PanedWindow(nb, orient="horizontal")
+            tf = tk.Frame(pane, bg=CARD)
+            tv = ttk.Treeview(tf, columns=cols, show="headings", selectmode="browse")
+            for c, wd in zip(cols, widths):
+                tv.heading(c, text=c, anchor="w")
+                tv.column(c, width=wd, anchor="w", stretch=True)
+            sb = ttk.Scrollbar(tf, orient="vertical", command=tv.yview)
+            tv.configure(yscrollcommand=sb.set)
+            tv.pack(side="left", fill="both", expand=True)
+            sb.pack(side="right", fill="y")
+            txt = tk.Text(pane, wrap="word", width=40, bd=0, bg=CARD, fg=INK, padx=12, pady=10, font=self.f_base,
+                          highlightthickness=0, spacing3=4)
+            txt.tag_configure("title", font=self.f_h)
+            txt.tag_configure("muted", foreground=MUTED, font=self.f_small)
+            txt.tag_configure("head", font=self.f_bold, spacing1=8)
+            pane.add(tf, weight=3)
+            pane.add(txt, weight=2)
+            nb.add(pane, text=title)
+            tabs[key] = (tv, txt)
+
+        def show_family(_e=None):
+            tv, txt = tabs["fam"]
+            sel = tv.selection()
+            f = families.get(tv.item(sel[0], "values")[0]) if sel else None
+            if f:
+                parts = [(f["name"] + "\n", "title"), ("%s · ระดับ%s · %s\n" % (f["type"], f["severity"], f["platform"]),
+                                                        "muted"),
+                         ("ทำอะไร\n", "head"), (f["does"] + "\n", None), ("แพร่ทาง\n", "head"), (f["spread"] + "\n", None),
+                         ("วิธีจัดการ\n", "head")] + [("%d. %s\n" % (i, st), None) for i, st in enumerate(f["steps"], 1)]
+                if f["note"]:
+                    parts += [("หมายเหตุ\n", "head"), (f["note"] + "\n", None)]
+                parts.append(("\nที่มา: %s%s" % (f["source"], ("\n" + f["url"]) if f["url"] else ""), "muted"))
+                self._set_text(txt, parts)
+
+        def show_reported(_e=None):
+            tv, txt = tabs["rep"]
+            sel = tv.selection()
+            if sel:
+                v = tv.item(sel[0], "values")
+                r = next((x for x in reported_apps.REPORTED if x["name"] == v[0]), None)
+                if r:
+                    grp = families.GROUP_TH.get(r["group"], "")
+                    parts = [(r["name"] + "\n", "title"), ("%s · ปล่อย %s\n" % (r["kind"], r["family"]), "muted"),
+                             ("ข้อควรระวัง\n", "head"), (reported_apps.CAUTION + "\n", None)]
+                    if r["generic"]:
+                        parts.append(("ชื่อนี้แอปสุจริตใช้ซ้ำได้มาก — ดูผู้พัฒนาและพฤติกรรมประกอบ\n", None))
+                    if r["group"] in families.STEPS:
+                        parts += [("วิธีจัดการ (%s)\n" % grp, "head")] + \
+                            [("%d. %s\n" % (i, st), None) for i, st in enumerate(families.STEPS[r["group"]], 1)]
+                    parts.append(("\nที่มา: " + reported_apps.SOURCE, "muted"))
+                    self._set_text(txt, parts)
+
+        def fill(*_a):
+            tv, _t = tabs["fam"]
+            tv.delete(*tv.get_children())
+            for f in families.search(q.get()):
+                tv.insert("", "end", values=(f["name"], f["type"], f["severity"], f["platform"],
+                                             "✔" if f["verified"] else "?"))
+            tv, _t = tabs["rep"]
+            tv.delete(*tv.get_children())
+            for r in reported_apps.search(q.get()):
+                tv.insert("", "end", values=(r["name"], r["kind"], r["family"], r["note"] or "-"))
+        tabs["fam"][0].bind("<<TreeviewSelect>>", show_family)
+        tabs["rep"][0].bind("<<TreeviewSelect>>", show_reported)
+        q.trace_add("write", fill)
+        fill()
+        kids = tabs["fam"][0].get_children()
+        if kids:
+            tabs["fam"][0].selection_set(kids[0])
+
     def _form(self, title, fields, button, values=None):
         """หน้าต่างกรอกข้อมูลแบบเรียบร้อย คืน dict หรือ None ถ้าปิด"""
         w = tk.Toplevel(self.root)
@@ -930,15 +1195,26 @@ class NutScanApp:
         box.pack(padx=20, pady=16)
         ttk.Label(box, text=title, style="H.TLabel").grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 10))
         entries, result = {}, {}
-        for i, (key, label) in enumerate(fields, start=1):
+        choices = {}
+        for i, field in enumerate(fields, start=1):
+            key, label = field[0], field[1]
             ttk.Label(box, text=label, style="Card.TLabel").grid(row=i, column=0, sticky="e", padx=(0, 10), pady=5)
-            e = ttk.Entry(box, width=34)
-            e.insert(0, (values or {}).get(key, ""))
+            if len(field) > 2:                      # ตัวเลือก: {ค่า: ชื่อที่แสดง}
+                choices[key] = field[2]
+                e = ttk.Combobox(box, width=32, state="readonly", values=list(field[2].values()))
+                e.set(field[2].get((values or {}).get(key, ""), list(field[2].values())[0]))
+            else:
+                e = ttk.Entry(box, width=34)
+                e.insert(0, (values or {}).get(key, ""))
             e.grid(row=i, column=1, pady=5)
             entries[key] = e
 
         def ok(_e=None):
-            result.update({k: e.get().strip() for k, e in entries.items()})
+            for k, e in entries.items():
+                v = e.get().strip()
+                if k in choices:
+                    v = next((code for code, label in choices[k].items() if label == v), v)
+                result[k] = v
             w.destroy()
         btns = tk.Frame(box, bg=CARD)
         btns.grid(row=len(fields) + 1, column=0, columnspan=2, sticky="e", pady=(12, 0))
@@ -967,14 +1243,19 @@ class NutScanApp:
         webbrowser.open(Path(path).as_uri())
 
     def edit_settings(self):
-        fields = (("shop", "ชื่อร้าน"), ("branch", "สาขา"), ("phone", "เบอร์ร้าน"), ("technician", "ชื่อช่าง"))
+        fields = (("shop", "ชื่อร้าน"), ("branch", "สาขา"), ("phone", "เบอร์ร้าน"), ("technician", "ชื่อช่าง"),
+                  ("theme", "ธีมสี", THEME_NAMES))
         data = self._form("ตั้งค่าร้าน", fields, "บันทึก", self.settings)
         if data is None:
             return
+        theme_changed = data.get("theme", "green") != self.settings.get("theme", "green")
         self.settings = data
         save_settings(self.settings)
         self._refresh_shop_label()
         self.log("บันทึกการตั้งค่าร้านแล้ว")
+        if theme_changed:
+            messagebox.showinfo(APP_NAME, "เปลี่ยนเป็นธีม%s แล้ว\nปิดโปรแกรมแล้วเปิดใหม่เพื่อใช้ธีมใหม่"
+                                % THEME_NAMES.get(data.get("theme"), ""))
 
     def act_finish(self):
         if not messagebox.askyesno(APP_NAME, "จบงาน: ปิด Wireless/USB debugging และ Developer options บนมือถือ?\n"
@@ -1017,6 +1298,7 @@ def _enable_dpi_awareness():
 
 def run():
     _enable_dpi_awareness()
+    apply_theme(load_settings().get("theme", "green"))
     root = tk.Tk()
     NutScanApp(root)
     root.mainloop()

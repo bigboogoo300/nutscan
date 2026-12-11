@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
 """
-ADB จำลองสำหรับทดสอบ — ตอบเหมือนมือถือจริง 2 สถานการณ์ (ตัวแปร FAKE_SCENARIO)
+ADB จำลองสำหรับทดสอบ — ตอบเหมือนมือถือจริง (ตัวแปร FAKE_SCENARIO)
   clean    : เครื่องสะอาด มีแอปธนาคารของจริงจาก Play Store
   infected : เครื่องลูกค้าที่ติดแอปดูดเงิน (แอปธนาคารถูกสลับเป็นตัวดัดแปลงแบบ Hirudo)
+  shop     : แอปรีโมต, ไฟฉายขอสิทธิ์เกินตัว, แอปเลียนแบบระบบ, ชื่อสุ่ม, เงินกู้, แอปเด้งโฆษณา, รอม test-keys
+  empty    : เครื่องใหม่ ไม่มีแอปที่ลงเอง
 ไฟล์ APK ที่ 'pull' ได้ อยู่ในโฟลเดอร์ FAKE_APK_DIR ชื่อ <scenario>__<package>.apk
+สถานะ (ถอน/ปิดใช้งาน/ปลดผู้ดูแล) จำไว้ใน FAKE_STATE_FILE (ค่าเริ่มต้น <FAKE_APK_DIR>/.fakestate_<scenario>.json)
+FAKE_DUAL=<pkg> มีสำเนาในพื้นที่ที่สอง (ผู้ใช้ 999) · FAKE_STICKY=<pkg> ถูกติดตั้งกลับทันที · FAKE_DPM_OK=1 ปลดผู้ดูแลได้
 """
 
+import json
 import os
 import shutil
 import sys
@@ -25,6 +30,24 @@ elif SCENARIO == "clean":
     LAUNCHER = [BANK, "com.whatsapp"]
     WIFI, CONSENT, PATCH, SDK = "0", "1", "2026-10-01", "35"
     OPS = {}
+    SYSTEM = ["android", "com.android.systemui", "com.android.settings"]
+elif SCENARIO == "shop":
+    APPS = {
+        "com.anydesk.anydeskandroid": "com.android.vending",            # แอปรีโมตจากสโตร์
+        "com.flash.light.torch": "com.google.android.packageinstaller",  # ไฟฉาย + Accessibility + แสดงทับ
+        "com.android.systemupdate.service": "null",                     # เลียนแบบแอประบบ
+        "com.xkqzvbnmrt.app": "null",                                   # ชื่อสุ่ม
+        "com.quickloan.fastcash": "com.google.android.packageinstaller",  # เงินกู้ + รายชื่อติดต่อ
+        "com.ads.popper": "null",                                       # ซ่อนไอคอน + เด้งโฆษณา
+        "com.whatsapp": "com.android.vending",
+        "com.vpn.free.master": "com.android.vending",                   # หมวดสัญญาณอ่อน จากสโตร์
+    }
+    SIGS = {p: "%08x" % (i + 1) for i, p in enumerate(APPS)}
+    ACC, NOTIF, ADMIN, IME = "com.flash.light.torch/.TorchService", "", "", ""
+    LAUNCHER = [p for p in APPS if p not in ("com.ads.popper", "com.android.systemupdate.service")]
+    WIFI, CONSENT, PATCH, SDK = "0", "1", "2026-09-01", "34"
+    OPS = {"com.flash.light.torch": {"SYSTEM_ALERT_WINDOW": "allow"},
+           "com.ads.popper": {"SYSTEM_ALERT_WINDOW": "allow"}}
     SYSTEM = ["android", "com.android.systemui", "com.android.settings"]
 else:
     APPS = {
@@ -62,7 +85,45 @@ CALLS = os.environ.get("FAKE_CALL_LOG")
 
 PERMS = {"com.pea.billpay": ["android.permission.READ_SMS", "android.permission.RECEIVE_SMS",
                              "android.permission.CAMERA"],
-         "com.whatsapp": ["android.permission.CAMERA", "android.permission.READ_CONTACTS"]}
+         "com.whatsapp": ["android.permission.CAMERA", "android.permission.READ_CONTACTS"],
+         "com.quickloan.fastcash": ["android.permission.READ_CONTACTS"]}
+TAGS, VBOOT = ("test-keys", "orange") if SCENARIO == "shop" else ("release-keys", "green")
+
+# ---- สถานะที่จำข้ามคำสั่ง (ถอน/ปิดใช้งาน/ปลดผู้ดูแล) ----
+STATE_FILE = os.environ.get("FAKE_STATE_FILE") or os.path.join(APK_DIR, ".fakestate_%s.json" % SCENARIO)
+try:
+    STATE = json.load(open(STATE_FILE))
+except (OSError, ValueError):
+    STATE = {"removed": {}, "disabled": [], "admin_removed": False}
+STICKY = os.environ.get("FAKE_STICKY", "")
+DUAL = os.environ.get("FAKE_DUAL", "")
+USERS = [(0, "Owner")] + ([(999, "XSpace")] if DUAL else [])
+ALL_APPS = dict(APPS)
+
+
+def save_state():
+    with open(STATE_FILE, "w") as f:
+        json.dump(STATE, f)
+
+
+def installed(p, uid=0):
+    return p in ALL_APPS and uid in ([0, 999] if p == DUAL else [0]) and \
+        (p == STICKY or uid not in STATE["removed"].get(p, []))
+
+
+def remove(p, uid):
+    if not installed(p, uid):
+        return "Failure [not installed for %d]" % uid
+    if p != STICKY:
+        STATE["removed"].setdefault(p, []).append(uid)
+        save_state()
+    return "Success"
+
+
+APPS = {p: v for p, v in APPS.items() if installed(p, 0)}
+if STATE.get("admin_removed"):
+    ADMIN = ""
+POPUP_APP = "com.ads.popper" if SCENARIO == "shop" else ""
 
 
 def out(s=""):
@@ -85,7 +146,8 @@ def shell(c):
     if c.startswith("getprop "):
         out({"ro.product.brand": "samsung", "ro.product.manufacturer": "samsung", "ro.product.model": "SM-A156E",
              "ro.build.version.release": "12" if SDK == "31" else "15", "ro.build.version.sdk": SDK,
-             "ro.build.version.security_patch": PATCH, "ro.build.fingerprint": "samsung/a15/test"}.get(c.split()[1], ""))
+             "ro.build.version.security_patch": PATCH, "ro.build.fingerprint": "samsung/a15/test",
+             "ro.build.tags": TAGS, "ro.boot.verifiedbootstate": VBOOT}.get(c.split()[1], ""))
     if c == "pm list packages -3 -i":
         out("\n".join("package:%s  installer=%s" % kv for kv in APPS.items()))
     if c.startswith("pm list packages -i "):
@@ -131,14 +193,55 @@ def shell(c):
     if c == "dumpsys deviceidle whitelist":
         out("system-excidle,com.android.shell,2000\nuser,com.pea.billpay,10234\nuser,com.whatsapp,10180")
     if c.startswith("pm path "):
+        parts = c.split()
+        p, uid = parts[-1], int(parts[3]) if "--user" in parts else 0
+        out("package:/data/app/~~x==/%s-1/base.apk" % p if installed(p, uid) else "")
+    if c == "pm list users":
+        out("Users:\n" + "\n".join("\tUserInfo{%d:%s:c13} running" % u for u in USERS))
+    if c.startswith("pm uninstall --user ") or c.startswith("cmd package uninstall --user "):
+        parts = c.split()
+        out(remove(parts[-1], int(parts[parts.index("--user") + 1])))
+    if c.startswith("dpm remove-active-admin"):
+        if os.environ.get("FAKE_DPM_OK"):
+            STATE["admin_removed"] = True
+            save_state()
+            out("Success: Active admin removed")
+        out("java.lang.SecurityException: Attempt to remove non-test admin ComponentInfo{%s}" % c.split()[-1])
+    if c == "pm list packages -d -3":
+        out("\n".join("package:" + p for p in STATE["disabled"]))
+    if c.startswith("pm enable "):
         p = c.split()[-1]
-        out("package:/data/app/~~x==/%s-1/base.apk" % p if p in APPS else "")
+        if p in STATE["disabled"]:
+            STATE["disabled"].remove(p)
+            save_state()
+        out("Package %s new state: enabled" % p)
+    if c == "dumpsys window windows":
+        lines = ["WINDOW MANAGER WINDOWS (dumpsys window windows)",
+                 "  Window #0 Window{1a2b3c u0 com.sec.android.app.launcher/.activities.LauncherActivity}:",
+                 "    mAttrs={(0,0)(fillxfill) ty=BASE_APPLICATION fmt=TRANSLUCENT}", "    isVisible=true"]
+        if POPUP_APP:
+            lines += ["  Window #1 Window{4d5e6f u0 %s}:" % POPUP_APP,
+                      "    mAttrs={(0,0)(fillxfill) ty=APPLICATION_OVERLAY fmt=TRANSLUCENT}",
+                      "    mHasSurface=true isVisible=true"]
+        focus = (POPUP_APP + "/" + POPUP_APP + ".AdActivity") if POPUP_APP else \
+            "com.sec.android.app.launcher/.activities.LauncherActivity"
+        out("\n".join(lines) + "\n  mCurrentFocus=Window{4d5e6f u0 %s}" % focus)
+    if c == "dumpsys usagestats":
+        ev = ['    time="2026-12-11 09:%02d:00" type=ACTIVITY_RESUMED package=%s class=%s.Ad' % (i, POPUP_APP, POPUP_APP)
+              for i in range(5)] if POPUP_APP else []
+        ev += ['    time="2026-12-11 08:00:00" type=ACTIVITY_RESUMED package=com.whatsapp class=com.whatsapp.Main']
+        out("Last 24 hour events (timeRange=...)\n" + "\n".join(ev))
+    if c.startswith("cmd package resolve-activity"):
+        out("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n"
+            "com.sec.android.app.launcher/.activities.LauncherActivity")
     if c.startswith("pm revoke") or c.startswith("appops set") or c.startswith("am "):
         out("Starting: Intent" if c.startswith("am ") else "")
     if c.startswith("pm disable-user"):
-        out("Package %s new state: disabled-user" % c.split()[-1])
-    if c.startswith("pm uninstall"):
-        out("Failure [not installed for 0]")
+        p = c.split()[-1]
+        if p not in STATE["disabled"]:
+            STATE["disabled"].append(p)
+            save_state()
+        out("Package %s new state: disabled-user" % p)
     if c.startswith("sha256sum"):
         out("ab" * 32 + "  " + c.split()[-1])
     sys.stderr.write("fake adb: unknown shell command: %s\n" % c)
@@ -166,8 +269,11 @@ def main(argv):
     if cmd == "uninstall":
         if argv[1] == ADMIN:
             out("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
-        out("Success")
+        out(remove(argv[1], 0) if installed(argv[1], 0) else "Failure [DELETE_FAILED_INTERNAL_ERROR]")
     if cmd == "pull":
+        if os.environ.get("FAKE_PULL_FAIL"):          # ดึงไม่ได้ แต่มือถือยังต่ออยู่
+            sys.stderr.write("adb: error: failed to stat remote object '%s': Permission denied\n" % argv[1])
+            sys.exit(1)
         pkg = argv[1].split("/")[-2].rsplit("-", 1)[0]
         src = os.path.join(APK_DIR, "%s__%s.apk" % (SCENARIO, pkg))
         if not os.path.isfile(src):

@@ -21,8 +21,9 @@ sys.path.insert(0, str(HERE))
 from apkbuild import V2_ID, V3_ID, build_apk  # noqa: E402
 from nutscan import actions, apkinfo, reference, report, scanner  # noqa: E402
 from nutscan import ioc as scanner_ioc  # noqa: E402
+from nutscan import appkind, families, popups, reported_apps, rules  # noqa: E402
 from nutscan.adb import Adb, AdbError  # noqa: E402
-from nutscan.config import BASELINE_DIR, LEVEL_DANGER, LEVEL_OK, LEVEL_SUSPECT  # noqa: E402
+from nutscan.config import BASELINE_DIR, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_SUSPECT  # noqa: E402
 
 BANK = "com.examplebank.mobile"
 BANK_SHA = "ea430e4669aabac9e0278e1281d949faa43c2d54cb570dc20de6c5cd10363ca8"
@@ -178,9 +179,146 @@ class RealFormatTests(unittest.TestCase):
         self.assertEqual(res.flags[0].severity, "high")
         self.assertIn("สแกนไม่ครบ", res.flags[0].text)
 
+    def test_unpullable_apk_is_not_an_incomplete_scan(self):
+        os.environ["FAKE_PULL_FAIL"] = "1"         # ดึงไฟล์ไม่ได้ (Permission denied) แต่มือถือยังต่ออยู่
+        try:
+            res = scanner.scan_device(fake_adb("infected"), IOCS, {}, log=lambda *_: None)
+        finally:
+            del os.environ["FAKE_PULL_FAIL"]
+        self.assertFalse(res.incomplete)
+        self.assertTrue(res.find("com.pea.billpay").has("deep_failed"))
+        os.environ["FAKE_FAIL_ON"] = "pull"        # มือถือหลุดระหว่างดึงไฟล์ = สแกนไม่ครบ
+        try:
+            res = scanner.scan_device(fake_adb("infected"), IOCS, {}, log=lambda *_: None)
+        finally:
+            del os.environ["FAKE_FAIL_ON"]
+        self.assertTrue(res.incomplete)
+
     def test_phone_without_user_apps(self):
         res = scanner.scan_device(fake_adb("empty"), IOCS, {}, log=lambda *_: None)
         self.assertEqual(res.apps, [])
+
+
+def reset_fake_state(scenario):
+    f = Path(os.environ["FAKE_APK_DIR"]) / (".fakestate_%s.json" % scenario)
+    if f.exists():
+        f.unlink()
+
+
+class OldNutScanFeatureTests(unittest.TestCase):
+    """ฟีเจอร์ที่นำมาจาก NutScan ตัวเดิม (ข้อ 1–8)"""
+
+    @classmethod
+    def setUpClass(cls):
+        reset_fake_state("shop")
+        cls.adb = fake_adb("shop")
+        cls.res = scanner.scan_device(cls.adb, IOCS, {}, deep=False, log=lambda *_: None)
+
+    def setUp(self):
+        for k in ("FAKE_DUAL", "FAKE_STICKY", "FAKE_DPM_OK"):
+            os.environ.pop(k, None)
+
+    def app(self, pkg):
+        return self.res.find(pkg)
+
+    # ข้อ 3–4: กฎจากชื่อแพ็กเกจ
+    def test_remote_access_app_flagged_even_from_store(self):
+        a = self.app("com.anydesk.anydeskandroid")
+        self.assertTrue(a.from_store)
+        self.assertEqual([r.points for r in a.reasons if r.key == "cat_remote"], [4])
+        self.assertEqual(a.level, LEVEL_SUSPECT)
+        self.assertEqual(a.behaviour_group, "remote")
+
+    def test_flashlight_with_accessibility_is_dropper_pattern(self):
+        a = self.app("com.flash.light.torch")
+        self.assertTrue(a.has("tool_overreach"))
+        self.assertTrue(a.has("accessibility"))
+        self.assertEqual(a.behaviour_group, "bank")
+        self.assertIn("ตัดอินเทอร์เน็ต", a.profile["steps"][0])
+
+    def test_fake_system_random_and_loan(self):
+        self.assertTrue(self.app("com.android.systemupdate.service").has("fake_system"))
+        self.assertTrue(self.app("com.android.systemupdate.service").has("cat_fakesys"))
+        self.assertTrue(self.app("com.xkqzvbnmrt.app").has("random_name"))
+        loan = self.app("com.quickloan.fastcash")
+        self.assertTrue(loan.has("cat_loan") and loan.has("loan_data"))
+
+    def test_weak_category_from_store_is_only_a_note(self):
+        vpn = self.app("com.vpn.free.master")
+        self.assertEqual([r.points for r in vpn.reasons if r.key == "cat_generic"], [0])
+        self.assertEqual(vpn.level, LEVEL_OK)
+        self.assertEqual(self.app("com.whatsapp").level, LEVEL_OK)
+
+    def test_random_name_detector(self):
+        self.assertTrue(rules.looks_random("com.xkqzvbnmrt.app"))
+        self.assertTrue(rules.looks_random("com.a1b2c3d4e5.x"))
+        self.assertFalse(rules.looks_random("com.facebook.katana"))
+
+    # ข้อ 5: เฟิร์มแวร์
+    def test_test_keys_and_unlocked_bootloader_flags(self):
+        warn = " ".join(f.text for f in self.res.flags if f.severity == "warn")
+        self.assertIn("test-keys", warn)
+        self.assertIn("Bootloader", warn)
+
+    # ข้อ 2: แอปเด้งโฆษณา
+    def test_popup_watch_finds_adware(self):
+        ev = popups.watch(self.adb, seconds=6, interval=2, sleep=lambda s: None)
+        self.assertEqual(ev.samples, 3)
+        self.assertIn("com.sec.android.app.launcher", ev.skip)
+        hits = popups.apply_evidence(self.res, ev)
+        self.assertEqual([a.package for a in hits], ["com.ads.popper"])
+        a = self.app("com.ads.popper")
+        for key in ("popup_overlay", "popup_focus", "popup_history"):
+            self.assertTrue(a.has(key), key)
+        self.assertEqual(a.behaviour_group, "adware")
+        self.assertIn(a.level, (LEVEL_DANGER, LEVEL_HIGH))
+
+    def test_popup_parsers(self):
+        w = popups.parse_windows("  Window #1 Window{4d u0 a.b}:\n    ty=APPLICATION_OVERLAY\n    isOnScreen=true\n"
+                                 "  mCurrentFocus=Window{9 u0 c.d/c.d.Main}")
+        self.assertEqual(w, {"overlay": {"a.b"}, "focus": "c.d"})
+        h = popups.parse_usage_events('time="2026-12-11 09:00:00" type=MOVE_TO_FOREGROUND package=a.b\n'
+                                      'time="2026-12-11 09:05:00" type=ACTIVITY_RESUMED package=a.b')
+        self.assertEqual(h, {"a.b": {"count": 2, "last": "2026-12-11 09:05:00"}})
+
+    # ข้อ 1: ถอนแบบตรวจซ้ำ
+    def test_uninstall_verifies_and_removes_second_space_copy(self):
+        os.environ["FAKE_DUAL"] = "com.xkqzvbnmrt.app"
+        msg = actions.uninstall_app(fake_adb("shop"), "com.xkqzvbnmrt.app")
+        self.assertIn("ตรวจซ้ำแล้วว่าหายจริง", msg)
+        self.assertIn("XSpace", msg)
+        self.assertFalse(actions.is_installed(fake_adb("shop"), "com.xkqzvbnmrt.app", 999))
+
+    def test_uninstall_reports_reinstalled_app_and_its_installer(self):
+        os.environ["FAKE_STICKY"] = "com.quickloan.fastcash"
+        with self.assertRaises(AdbError) as cm:
+            actions.uninstall_app(fake_adb("shop"), "com.quickloan.fastcash")
+        self.assertIn("ยังอยู่", str(cm.exception))
+        self.assertIn("ติดตั้งจากไฟล์ APK", str(cm.exception))
+
+    def test_uninstall_device_admin_removed_with_dpm(self):
+        reset_fake_state("infected")
+        os.environ["FAKE_DPM_OK"] = "1"
+        try:
+            self.assertIn("สำเร็จ", actions.uninstall_app(fake_adb("infected"), "com.pea.billpay"))
+        finally:
+            reset_fake_state("infected")
+
+    # ข้อ 6: แอปที่ปิดใช้งาน
+    def test_disable_list_and_enable(self):
+        adb = fake_adb("shop")
+        actions.disable_app(adb, "com.ads.popper")
+        self.assertEqual(actions.list_disabled(adb), ["com.ads.popper"])
+        self.assertIn("คืนแล้ว", actions.enable_app(adb, "com.ads.popper"))
+        self.assertEqual(actions.list_disabled(adb), [])
+
+    # ข้อ 7–8: ข้อมูลอ้างอิงและประเภทแอป
+    def test_knowledge_modules(self):
+        self.assertEqual(families.count(), 48)
+        self.assertEqual(reported_apps.count(), 41)
+        self.assertTrue(families.search("anatsa"))
+        self.assertEqual(appkind.kind_of("com.x.flashlight")[1], "🧰")
+        self.assertEqual(appkind.kind_of("a.b", hidden=True)[1], "👻")
 
 
 class ScenarioTests(unittest.TestCase):

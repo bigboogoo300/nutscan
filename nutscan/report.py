@@ -58,6 +58,10 @@ def export_technician(result, log_items=(), folder=REPORT_DIR):
                 (" — " + html.escape(c["weak_key"])) if c["weak_key"] else "")
         elif a.deep.get("error"):
             deep = "<div class='muted'>ตรวจเชิงลึกไม่ได้: %s</div>" % html.escape(a.deep["error"])
+        prof = a.profile
+        if prof:
+            deep += "<div class='muted'>เข้าข่าย <b>%s</b> · วิธีจัดการ: %s</div>" % (
+                html.escape(prof["title"]), html.escape(" → ".join(prof["steps"])))
         rows.append("<tr><td style='color:%s;font-weight:700'>%s</td><td>%d</td><td><code>%s</code>%s</td>"
                     "<td>%s</td><td><ul>%s</ul>%s</td></tr>" % (
                         COLORS[a.level], a.level, a.score, html.escape(a.package),

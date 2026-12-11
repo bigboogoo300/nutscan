@@ -176,6 +176,8 @@ class Adb:
             "sdk": self.prop("ro.build.version.sdk"),
             "patch": self.prop("ro.build.version.security_patch"),
             "fingerprint": self.prop("ro.build.fingerprint"),
+            "tags": self.prop("ro.build.tags"),
+            "verifiedboot": self.prop("ro.boot.verifiedbootstate"),
             "serial": self.serial or "",
         }
 

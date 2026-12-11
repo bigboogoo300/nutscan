@@ -22,19 +22,125 @@ class ActionLog:
                            "result": result, "ok": ok})
 
 
+_FAIL_HINTS = {
+    "DELETE_FAILED_INTERNAL_ERROR": "ระบบมือถือปฏิเสธการถอน (อาจเป็นแอประบบ)",
+    "DELETE_FAILED_USER_RESTRICTED": "ผู้ใช้นี้ถูกจำกัดไม่ให้ถอนแอป",
+    "DELETE_FAILED_OWNER_BLOCKED": "แอปถูกล็อกโดยผู้ดูแลเครื่อง (MDM/โปรไฟล์งาน)",
+}
+
+
+def _is_offline(err):
+    msg = str(err).lower()
+    return any(x in msg for x in ("offline", "no devices", "device not found", "unauthorized"))
+
+
+def list_users(adb):
+    """ผู้ใช้ทั้งหมดในเครื่อง: 0 = หลัก, อื่นๆ = พื้นที่ที่สอง/Secure Folder/โปรไฟล์งาน/แอปโคลน"""
+    try:
+        out = adb.shell("pm list users", timeout=20)
+    except AdbError as e:
+        if _is_offline(e):
+            raise
+        return [(0, "")]
+    users = [(int(m.group(1)), m.group(2)) for m in re.finditer(r"UserInfo\{(\d+):([^:}]*)", out)]
+    return users or [(0, "")]
+
+
+def is_installed(adb, pkg, user=None):
+    """ตรวจจริงว่าแอปยังอยู่ (pm path) — 'Success' จากคำสั่งถอนอย่างเดียวไม่พอ"""
+    cmd = "pm path %s%s" % (("--user %d " % user) if user is not None else "", check_pkg(pkg))
+    try:
+        return "package:" in adb.shell(cmd, timeout=20)
+    except AdbError as e:
+        if _is_offline(e):
+            raise
+        return False
+
+
+def installer_of(adb, pkg):
+    try:
+        out = adb.shell("pm list packages -i %s" % check_pkg(pkg), timeout=20)
+    except AdbError:
+        return ""
+    m = re.search(r"package:%s\s+installer=(\S+)" % re.escape(pkg), out)
+    return "" if not m or m.group(1) == "null" else m.group(1)
+
+
+def admin_components(adb, pkg):
+    """คอมโพเนนต์ผู้ดูแลอุปกรณ์ของแอป (อ่านได้ทั้ง 'pkg/.Receiver:' และ ComponentInfo{pkg/cls})"""
+    try:
+        out = adb.shell("dumpsys device_policy", timeout=30)
+    except AdbError:
+        return []
+    comps = set(re.findall(r"ComponentInfo\{(%s/[\w.$]+)\}" % re.escape(pkg), out))
+    comps |= set(re.findall(r"^\s+(%s/[\w.$]+):\s*$" % re.escape(pkg), out, re.M))
+    return sorted(comps)
+
+
+def remove_admin(adb, pkg):
+    """ลองปลดสิทธิ์ผู้ดูแลอุปกรณ์ด้วย dpm — ได้เฉพาะบางเครื่อง ส่วนใหญ่ต้องปิดเองบนมือถือ"""
+    ok = False
+    for comp in admin_components(adb, pkg):
+        try:
+            ok = "success" in adb.shell("dpm remove-active-admin --user 0 %s" % comp, timeout=20).lower() or ok
+        except AdbError:
+            pass
+    return ok
+
+
+def _installer_text(inst):
+    from .config import INSTALLER_LABELS, TRUSTED_INSTALLERS
+    if not inst:
+        return ""
+    label = TRUSTED_INSTALLERS.get(inst) or INSTALLER_LABELS.get(inst)
+    return label if label else "แอป %s" % inst
+
+
 def uninstall_app(adb, pkg):
+    """ถอนแอปแล้ว 'ตรวจซ้ำว่าหายจริง' รวมสำเนาในพื้นที่ที่สอง/Secure Folder/แอปโคลน
+    ลำดับ: หยุดแอป → adb uninstall → pm uninstall --user 0 → cmd package uninstall --user 0
+    ถ้าติดผู้ดูแลอุปกรณ์จะลองปลดด้วย dpm ก่อน"""
     check_pkg(pkg)
-    out = adb.run("uninstall", pkg, timeout=90)
-    if "Success" in out:
-        return "ถอนการติดตั้ง %s สำเร็จ" % pkg
-    if "DEVICE_POLICY" in out or "device admin" in out.lower():
-        raise AdbError("แอปนี้เป็นผู้ดูแลอุปกรณ์ ต้องยกเลิกสิทธิ์ก่อน\n"
-                       "→ บูต Safe Mode หรือกด 'เปิดหน้าผู้ดูแลอุปกรณ์' แล้วปิดสวิตช์ของแอปนี้ จากนั้นถอนอีกครั้ง")
-    out2 = adb.shell("pm uninstall --user 0 %s" % pkg, timeout=90)
-    if "Success" in out2:
-        return "ถอน %s ออกจากผู้ใช้ปัจจุบันสำเร็จ" % pkg
-    raise AdbError("ถอนไม่สำเร็จ: " + (out.strip() or out2.strip())
-                   + "\n→ ถ้าแอปเด้งกลับหรือกดย้อนกลับเอง ให้ 'ปิดใช้งาน' ก่อนแล้วค่อยถอน")
+    installer = installer_of(adb, pkg)
+    try:
+        adb.shell("am force-stop %s" % pkg, timeout=20)
+    except AdbError as e:
+        if _is_offline(e):
+            raise
+    attempts = (lambda: adb.run("uninstall", pkg, timeout=90),
+                lambda: adb.shell("pm uninstall --user 0 %s" % pkg, timeout=90),
+                lambda: adb.shell("cmd package uninstall --user 0 %s" % pkg, timeout=90))
+    done, first_fail, admin_tried = False, "", False
+    for attempt in attempts:
+        out = attempt()
+        if ("DEVICE_POLICY" in out or "device admin" in out.lower()) and not admin_tried:
+            admin_tried = True
+            if not remove_admin(adb, pkg):
+                raise AdbError("แอปนี้เป็นผู้ดูแลอุปกรณ์ ต้องยกเลิกสิทธิ์ก่อน (ลองปลดผ่าน ADB แล้วเครื่องไม่ยอม)\n"
+                               "→ บูต Safe Mode หรือกด 'เปิดหน้าผู้ดูแลอุปกรณ์' แล้วปิดสวิตช์ของแอปนี้ จากนั้นถอนอีกครั้ง")
+            out = attempt()
+        if "Success" in out or "Unknown package" in out or "not installed" in out:
+            done = True
+            break
+        first_fail = first_fail or out.strip()
+    if not done:
+        hint = next((th for code, th in _FAIL_HINTS.items() if code in first_fail), "")
+        raise AdbError("ถอนไม่สำเร็จ (ลองแล้ว 3 วิธี): " + (hint or first_fail[:150] or "ไม่ทราบสาเหตุ")
+                       + "\n→ ถ้าแอปเด้งกลับหรือกดย้อนกลับเอง ให้ 'ปิดใช้งาน' ก่อนแล้วค่อยถอน")
+    notes = []
+    for uid, name in list_users(adb):
+        if uid != 0 and is_installed(adb, pkg, uid):
+            out = adb.shell("pm uninstall --user %d %s" % (uid, pkg), timeout=60)
+            notes.append("ลบสำเนาใน%s (ผู้ใช้ %d)%s" % (name or "พื้นที่อื่น", uid,
+                                                     "" if "Success" in out else " — ไม่สำเร็จ"))
+    still = [uid for uid, _n in list_users(adb) if is_installed(adb, pkg, uid)]
+    if still:
+        raise AdbError("สั่งถอนแล้วแต่แอปยังอยู่ (ผู้ใช้ %s) — อาจถูกติดตั้งกลับโดยแอปอื่น%s\n"
+                       "→ ถอนแอปตัวติดตั้งก่อน แล้วถอนแอปนี้อีกครั้ง หรือรีเซ็ตเครื่อง"
+                       % (", ".join(map(str, still)),
+                          (" (ติดตั้งโดย %s)" % _installer_text(installer)) if installer else ""))
+    msg = "ถอนการติดตั้ง %s สำเร็จ — ตรวจซ้ำแล้วว่าหายจริง" % pkg
+    return msg + ("\n" + "\n".join(notes) if notes else "")
 
 
 def disable_app(adb, pkg):
@@ -42,6 +148,19 @@ def disable_app(adb, pkg):
     if "disabled" not in out.lower():
         raise AdbError("ปิดใช้งานไม่สำเร็จ: " + out.strip())
     return "ปิดใช้งาน %s แล้ว" % pkg
+
+
+def list_disabled(adb):
+    """แอปที่ผู้ใช้ติดตั้งและถูกปิดใช้งานอยู่"""
+    out = adb.shell("pm list packages -d -3", timeout=30)
+    return sorted(l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:"))
+
+
+def enable_app(adb, pkg):
+    out = adb.shell("pm enable %s" % check_pkg(pkg))
+    if "enabled" not in out.lower():
+        raise AdbError("เปิดใช้งานคืนไม่สำเร็จ: " + out.strip())
+    return "เปิดใช้งาน %s คืนแล้ว" % pkg
 
 
 def force_stop(adb, pkg):

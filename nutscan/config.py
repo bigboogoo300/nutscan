@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "NutScan"
-APP_VERSION = "2.0"
+APP_VERSION = "2.1"
 USER_AGENT = "nutscan/" + APP_VERSION
 
 if getattr(sys, "frozen", False):          # รันจากไฟล์ .exe (PyInstaller) → เก็บข้อมูลข้างไฟล์ .exe
@@ -57,6 +57,14 @@ WEIGHTS = {
     "keyboard_sideload": 2,      # คีย์บอร์ดที่ลงจากนอกสโตร์ (keylogger)
     "overlay": 1,
     "battery_whitelist": 1,
+    # กฎที่นำมาจาก NutScan ตัวเดิม
+    "tool_overreach": 3,         # แอปเครื่องมือ (ไฟฉาย/QR/PDF/ล้างเครื่อง) ใช้สิทธิ์ควบคุมเครื่อง
+    "fake_system": 4,            # ชื่อขึ้นต้นแบบแอประบบ แต่ลงนอกสโตร์
+    "random_name": 2,            # ชื่อแพ็กเกจเป็นตัวอักษรสุ่ม (นอกสโตร์)
+    "loan_data": 3,              # แอปเงินกู้ที่ได้สิทธิ์อ่านรายชื่อ/ประวัติโทร
+    "popup_overlay": 4,          # เห็นหน้าต่างแสดงทับหน้าจอขณะเฝ้าดู
+    "popup_focus": 3,            # ขึ้นมาอยู่หน้าจอเองขณะเฝ้าดู
+    "popup_history": 2,          # ประวัติระบบ: ขึ้นหน้าจอทั้งที่ไม่มีไอคอน
 }
 
 LEVEL_DANGER = "อันตราย"

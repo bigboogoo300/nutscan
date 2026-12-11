@@ -13,7 +13,7 @@ RequestExecutionLevel user
 ManifestDPIAware true
 
 !define APPNAME "NutScan"
-!define VERSION "2.0.1"
+!define VERSION "2.1.0"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NutScan"
 
 Name "${APPNAME} ${VERSION}"
