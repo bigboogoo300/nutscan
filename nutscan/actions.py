@@ -34,6 +34,13 @@ def _is_offline(err):
     return any(x in msg for x in ("offline", "no devices", "device not found", "unauthorized"))
 
 
+def same_phone(a, b):
+    """ข้อมูลเครื่อง 2 ชุดเป็นมือถือเครื่องเดียวกันไหม (ต่อ WiFi ใหม่ serial ของ adb เปลี่ยนได้)"""
+    if a.get("hwserial") and b.get("hwserial"):
+        return a["hwserial"] == b["hwserial"]
+    return bool(a.get("serial")) and a.get("serial") == b.get("serial")
+
+
 def ensure_same_phone(adb, device):
     """กันจัดการแอปผิดเครื่อง: ผลสแกนต้องเป็นของมือถือที่ต่ออยู่ตอนนี้
     (ต่อ WiFi ใหม่แล้วพอร์ตเปลี่ยนได้ จึงเทียบเลขเครื่อง ro.serialno ด้วย)"""

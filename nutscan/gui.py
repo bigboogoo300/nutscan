@@ -823,7 +823,7 @@ class NutScanApp:
 
         def done(res):
             # เก็บรายการที่ร้านลบ/ปิดไว้ เมื่อสแกนซ้ำเครื่องเดิม (ใช้ในใบผลตรวจ) — ล้างเมื่อเปลี่ยนเครื่อง
-            if not self.result or self.result.device.get("serial") != res.device.get("serial"):
+            if not self.result or not actions.same_phone(self.result.device, res.device):
                 self.log_actions = actions.ActionLog()
                 self.reported = False
             self.result = res

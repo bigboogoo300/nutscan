@@ -567,12 +567,17 @@ def device_flags(adb, device, has_baseline, extra_system):
             flags.append(DeviceFlag("ok", "แอประบบตรงกับรายการอ้างอิงของรุ่นนี้"))
     else:
         flags.append(DeviceFlag("info", "ยังไม่มีรายการแอประบบอ้างอิงของรุ่นนี้ — บันทึกได้จากเครื่องสะอาดรุ่นเดียวกัน"))
-    if (device.get("tags") or "").strip() == "test-keys":
-        flags.append(DeviceFlag("warn", "เฟิร์มแวร์เซ็นด้วย test-keys (รอมแต่ง/ไม่ผ่านการรับรอง) — เสี่ยงมัลแวร์ฝังเฟิร์มแวร์ "
-                                        "ไม่ควรใช้ทำธุรกรรม"))
-    if (device.get("verifiedboot") or "").strip() in ("orange", "yellow"):
-        flags.append(DeviceFlag("warn", "Bootloader ถูกปลดล็อก (verified boot: %s) — ระบบป้องกันของเครื่องลดลง"
-                                % device["verifiedboot"]))
+    tags = {x.strip() for x in (device.get("tags") or "").split(",")}
+    bad_tags = sorted(tags & {"test-keys", "dev-keys"})
+    if bad_tags:
+        flags.append(DeviceFlag("warn", "เฟิร์มแวร์เซ็นด้วย %s (รอมแต่ง/ไม่ผ่านการรับรอง) — เสี่ยงมัลแวร์ฝังเฟิร์มแวร์ "
+                                        "ไม่ควรใช้ทำธุรกรรม" % ", ".join(bad_tags)))
+    vb = (device.get("verifiedboot") or "").strip()
+    if vb == "orange":
+        flags.append(DeviceFlag("warn", "Bootloader ถูกปลดล็อก (verified boot: orange) — ระบบป้องกันของเครื่องลดลง"))
+    elif vb == "yellow":
+        flags.append(DeviceFlag("warn", "เครื่องบูตด้วยกุญแจที่ไม่ใช่ของผู้ผลิต (verified boot: yellow) — "
+                                        "น่าจะเป็นรอมแต่ง ระบบป้องกันของเครื่องลดลง"))
     if (device.get("brand") or "").lower() == "samsung":
         flags.append(DeviceFlag("info", "Samsung: เปิด Auto Blocker คืนหลังตรวจเสร็จ"))
     flags.append(DeviceFlag("info", "ปิด Developer options / USB debugging ก่อนคืนเครื่อง"))

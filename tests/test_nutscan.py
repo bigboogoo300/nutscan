@@ -364,6 +364,37 @@ class OldNutScanFeatureTests(unittest.TestCase):
                 "    isVisible=true\n")
         self.assertEqual(popups.parse_windows(text)["overlay"], {"com.ads.hidden"})
 
+    def test_customer_report_drops_disable_that_was_undone(self):
+        log = actions.ActionLog()
+        log.add("ปิดใช้งาน", "com.ads.popper", "ok")
+        log.add("ปิดใช้งาน", "com.flash.light.torch", "ok")
+        log.add("เปิดใช้งานคืน", "com.ads.popper", "ok")
+        log.add("ถอนการติดตั้ง", "com.xkqzvbnmrt.app", "ok")
+        path = report.export_customer(self.res, {"name": "ก"}, {}, log.items, folder=Path(TMP_HOME) / "rep")
+        page = Path(path).read_text(encoding="utf-8")
+        self.assertNotIn("<code>com.ads.popper</code></td></tr>", page)
+        self.assertIn("<code>com.flash.light.torch</code></td></tr>", page)
+        self.assertIn("<code>com.xkqzvbnmrt.app</code></td></tr>", page)
+
+    def test_same_phone_after_wifi_reconnect(self):
+        a = {"serial": "192.168.1.50:41234", "hwserial": "R58W12ABCDE"}
+        self.assertTrue(actions.same_phone(a, {"serial": "192.168.1.50:37001", "hwserial": "R58W12ABCDE"}))
+        self.assertFalse(actions.same_phone(a, {"serial": "192.168.1.51:41000", "hwserial": "RF8N30XYZ"}))
+        self.assertTrue(actions.same_phone({"serial": "X1", "hwserial": ""}, {"serial": "X1", "hwserial": ""}))
+        self.assertFalse(actions.same_phone({"serial": "X1", "hwserial": ""}, {"serial": "X2", "hwserial": ""}))
+
+    def test_firmware_tag_and_boot_state_wording(self):
+        def warns(**dev):
+            base = {"brand": "x", "android": "15", "sdk": "35", "patch": date.today().isoformat()}
+            base.update(dev)
+            return [f.text for f in scanner.device_flags(self.adb, base, True, []) if f.severity == "warn"]
+        self.assertTrue(any("dev-keys" in w for w in warns(tags="release-keys,dev-keys")))
+        self.assertFalse(any("keys" in w for w in warns(tags="release-keys")))
+        self.assertTrue(any("ไม่ใช่ของผู้ผลิต" in w for w in warns(verifiedboot="yellow")))
+        self.assertFalse(any("Bootloader" in w for w in warns(verifiedboot="yellow")))
+        self.assertTrue(any("Bootloader" in w for w in warns(verifiedboot="orange")))
+        self.assertFalse(warns(verifiedboot="green", tags="release-keys"))
+
     # ข้อ 6: แอปที่ปิดใช้งาน
     def test_disable_list_and_enable(self):
         adb = fake_adb("shop")

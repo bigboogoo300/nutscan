@@ -114,7 +114,14 @@ def export_customer(result, customer, shop, log_items=(), folder=REPORT_DIR):
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / ("customer-%s.html" % datetime.now().strftime("%Y%m%d-%H%M%S"))
     risky = [a for a in result.apps if a.level != LEVEL_OK]
-    removed = [i for i in log_items if i["ok"] and i["action"] in ("ถอนการติดตั้ง", "ปิดใช้งาน")]
+    removed = []
+    for i in log_items:
+        if not i["ok"]:
+            continue
+        if i["action"] in ("ถอนการติดตั้ง", "ปิดใช้งาน"):
+            removed.append(i)
+        elif i["action"] == "เปิดใช้งานคืน":      # ปิดผิดตัวแล้วเปิดคืน = ไม่ได้ปิดจริง
+            removed = [r for r in removed if not (r["package"] == i["package"] and r["action"] == "ปิดใช้งาน")]
     if getattr(result, "incomplete", False) and not any(a.level == LEVEL_DANGER for a in risky):
         verdict, vcolor = "สแกนไม่สมบูรณ์ — ต้องตรวจซ้ำ", COLORS[LEVEL_HIGH]
     elif any(a.level == LEVEL_DANGER for a in risky):
