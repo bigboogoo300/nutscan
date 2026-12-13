@@ -124,10 +124,8 @@ class Adb:
         return self.run("shell", command, timeout=timeout)
 
     def setting(self, namespace, key):
-        try:
-            v = self.shell("settings get %s %s" % (namespace, key), timeout=20).strip()
-        except AdbError:
-            return ""
+        """อ่าน settings — คำสั่งพังให้ยก AdbError (ผู้เรียกต้องบันทึกว่าสแกนไม่ครบ ไม่ใช่แกล้งว่าค่าว่าง)"""
+        v = self.shell("settings get %s %s" % (namespace, key), timeout=20).strip()
         return "" if v == "null" else v
 
     def prop(self, name):

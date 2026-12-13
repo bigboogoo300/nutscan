@@ -93,6 +93,15 @@ TRUSTED_INSTALLERS = {
     "com.aurora.store": "Aurora Store",
 }
 
+# ตัวติดตั้งของระบบ (ผู้ใช้กดไฟล์ APK) — ตัวดรอปเปอร์จริงอยู่ใน initiating/originating
+GENERIC_INSTALLERS = {
+    "com.google.android.packageinstaller",
+    "com.android.packageinstaller",
+    "com.miui.packageinstaller",
+    "com.samsung.android.packageinstaller",
+    "com.android.shell",
+}
+
 # ชื่ออ่านง่ายของแหล่งติดตั้งที่ไม่ใช่สโตร์
 INSTALLER_LABELS = {
     "com.google.android.packageinstaller": "ติดตั้งจากไฟล์ APK",
