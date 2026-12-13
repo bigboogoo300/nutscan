@@ -11,10 +11,10 @@ from pathlib import Path
 from .adb import AdbError, check_pkg
 from .apkinfo import analyze_apk
 from .config import (ACCESSIBILITY_TOOLS, AOSP_TEST_KEY_HASHCODES, APPOPS_CHECKED, CACHE_DIR,
-                     DEEP_CHECK_MAX_APPS, DEEP_CHECK_MIN_SCORE, IMPERSONATION_EXACT, IMPERSONATION_SUBSTR,
-                     INSTALLER_LABELS, KNOWN_SMS_APPS, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER,
-                     LEVEL_SUSPECT, MIN_SUPPORTED_SDK, PATCH_MAX_AGE_DAYS, SHOWN_PERMS, SMS_PERMS,
-                     THRESHOLD_HIGH, THRESHOLD_SUSPECT, TRUSTED_INSTALLERS, WEIGHTS)
+                     DEEP_CHECK_MAX_APPS, DEEP_CHECK_MIN_SCORE, GENERIC_INSTALLERS, IMPERSONATION_EXACT,
+                     IMPERSONATION_SUBSTR, INSTALLER_LABELS, KNOWN_SMS_APPS, LEVEL_DANGER, LEVEL_HIGH,
+                     LEVEL_OK, LEVEL_ORDER, LEVEL_SUSPECT, MIN_SUPPORTED_SDK, PATCH_MAX_AGE_DAYS,
+                     SHOWN_PERMS, SMS_PERMS, THRESHOLD_HIGH, THRESHOLD_SUSPECT, TRUSTED_INSTALLERS, WEIGHTS)
 from .reference import compare_baseline
 from .rules import CATEGORY_TO_GROUP, SYSTEM_PREFIXES, category_hits, is_simple_tool, looks_random
 
@@ -35,6 +35,8 @@ class Reason:
 class AppResult:
     package: str
     installer: str = ""
+    initiating: str = ""       # แอปที่กดติดตั้ง (Android 11+) — มักเป็นดรอปเปอร์ ไม่ใช่ packageinstaller
+    originating: str = ""      # แอปต้นทาง เช่น Chrome ที่ดาวน์โหลดไฟล์
     version: str = ""
     first_install: str = ""
     granted: list = field(default_factory=list)
@@ -122,6 +124,7 @@ class AppResult:
         return {
             "package": self.package, "official_name": self.official_name, "level": self.level,
             "score": self.score, "installer": self.installer_label, "installer_package": self.installer,
+            "initiating_package": self.initiating, "originating_package": self.originating,
             "version": self.version, "first_install": self.first_install,
             "stalkerware_family": self.ioc_name,
             "reasons": [{"points": r.points, "text": r.text} for r in self.reasons],
@@ -163,42 +166,112 @@ class ScanResult:
 #  ตัวอ่านผลคำสั่ง (แยกไว้ทดสอบได้)
 # --------------------------------------------------------------------------- #
 def parse_pm_list(out):
+    """อ่าน `pm list packages` รวมบรรทัดที่มีช่องท้าย เช่น `uid:10123` ของบางยี่ห้อ"""
     apps = {}
     for line in out.splitlines():
-        m = re.match(r"^package:(\S+?)(?:\s+installer=(\S+))?\s*$", line.strip())
+        m = re.match(r"^package:(\S+?)(?:\s+installer=(\S+))?(?:\s+\S+)*\s*$", line.strip())
         if m:
             apps[m.group(1)] = "" if m.group(2) in (None, "null") else m.group(2)
     return apps
 
 
+def _clean_pkg_name(value):
+    value = (value or "").strip()
+    return "" if value in ("", "null", "NULL", "None") else value
+
+
+def _extract_sigs(blob):
+    """ลายเซ็นจาก dumpsys ทั้งรูปแบบใหม่ signatures:[hex] และรูปแบบเก่า PackageSignatures{hash [hex]}"""
+    m = re.search(r"\bsignatures:\s*\[([0-9a-fA-F, ]*)\]", blob)
+    if m and m.group(1).strip():
+        return [x.strip().lower() for x in m.group(1).split(",") if x.strip()]
+    m = re.search(r"PackageSignatures\{[0-9a-fA-F]+\s+\[([0-9a-fA-F, ]+)\]", blob)
+    if m:
+        return [x.strip().lower() for x in m.group(1).split(",") if x.strip()]
+    return []
+
+
+def _capture_install_fields(d, line):
+    """installer / initiating / originating ทั้งบรรทัดเดี่ยวและก้อน installSource: ของ Android 13+"""
+    for key, field in (("installerPackageName", "installer"), ("initiatingPackageName", "initiating"),
+                       ("originatingPackageName", "originating")):
+        if d.get(field):
+            continue
+        m = re.search(r"\b%s=(\S+)" % key, line)
+        if m:
+            d[field] = _clean_pkg_name(m.group(1))
+
+
+def best_install_source(installer, initiating="", originating=""):
+    """ชื่อแอปที่ควรบอกช่าง: ถ้า installer เป็นหน้าติดตั้งของระบบ ให้ใช้ตัวที่กดติดตั้งจริง"""
+    installer = _clean_pkg_name(installer)
+    initiating = _clean_pkg_name(initiating)
+    originating = _clean_pkg_name(originating)
+    if installer and installer not in GENERIC_INSTALLERS:
+        return installer
+    for cand in (initiating, originating, installer):
+        if cand:
+            return cand
+    return ""
+
+
 def parse_dumpsys_packages(text, wanted):
     info, cur = {}, None
+    sig_buf, perm_wait = "", None
+
+    def flush_sig():
+        nonlocal sig_buf
+        if sig_buf and cur and cur in info and not info[cur]["sigs"]:
+            info[cur]["sigs"] = _extract_sigs(sig_buf)
+        sig_buf = ""
+
     for line in text.splitlines():
         m = re.match(r"^\s*Package \[([^\]]+)\]", line)
         if m:
+            flush_sig()
+            perm_wait = None
             pkg = m.group(1)
             cur = pkg if (pkg in wanted and pkg not in info) else None
             if cur:
-                info[cur] = {"version": "", "first_install": "", "granted": set(), "sigs": [], "installer": ""}
+                info[cur] = {"version": "", "first_install": "", "granted": set(), "sigs": [],
+                             "installer": "", "initiating": "", "originating": ""}
             continue
         if not cur:
             continue
         s = line.strip()
         d = info[cur]
+        _capture_install_fields(d, s)
+        if "PackageSignatures{" in s or sig_buf:
+            sig_buf = (sig_buf + " " + s).strip()
+            if sig_buf.count("{") and sig_buf.count("{") <= sig_buf.count("}"):
+                if not d["sigs"]:
+                    d["sigs"] = _extract_sigs(sig_buf)
+                sig_buf = ""
+            continue
         if s.startswith("versionName="):
             d["version"] = s.split("=", 1)[1]
+            perm_wait = None
         elif s.startswith("firstInstallTime="):
             d["first_install"] = s.split("=", 1)[1]
-        elif s.startswith("installerPackageName=") and not d["installer"]:
-            d["installer"] = s.split("=", 1)[1]
-        elif "PackageSignatures{" in s and not d["sigs"]:
-            m = re.search(r"PackageSignatures\{[^}]*?\bsignatures:\[([0-9a-fA-F, ]*)\]", s)
-            if m:
-                d["sigs"] = [x.strip().lower() for x in m.group(1).split(",") if x.strip()]
+            perm_wait = None
         else:
-            m = re.match(r"^([\w.]+): granted=true", s)
+            m = re.match(r"^([\w.]+):\s*granted=(true|false)\b", s)
             if m:
-                d["granted"].add(m.group(1))
+                if m.group(2) == "true":
+                    d["granted"].add(m.group(1))
+                perm_wait = None
+                continue
+            m = re.match(r"^(android\.permission\.[\w.]+):\s*$", s)
+            if m:
+                perm_wait = m.group(1)
+                continue
+            if perm_wait and re.match(r"^granted=true\b", s):
+                d["granted"].add(perm_wait)
+                perm_wait = None
+                continue
+            if perm_wait and (re.match(r"^granted=false\b", s) or not s.startswith("flags=")):
+                perm_wait = None
+    flush_sig()
     return info
 
 
@@ -229,12 +302,41 @@ def parse_device_admins(text):
 
 
 def parse_launcher(text):
+    """กิจกรรม launcher ได้ทั้ง `pkg/.Cls`, `activity: pkg/.Cls:`, `pkg/.Cls priority=0` และ packageName="""
     pkgs = set()
     for line in text.splitlines():
-        m = re.match(r"^\s*([A-Za-z][\w.]*)/[\w.$]+\s*$", line) or re.search(r"packageName=([\w.]+)", line)
+        s = line.strip()
+        m = re.search(r"packageName=([\w.]+)", s)
+        if m:
+            pkgs.add(m.group(1))
+        m = re.search(r"(?:^|\s)(?:activity:\s*)?([A-Za-z][\w.]*)/([\w.$]+)", s)
         if m:
             pkgs.add(m.group(1))
     return pkgs
+
+
+def launcher_is_untrusted(text, pkgs):
+    """ผล query-activities ใช้ตัดสินไอคอนซ่อนไม่ได้ (คำสั่งพังหรืออ่านบรรทัดกิจกรรมไม่ครบ)"""
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    low = raw.lower()
+    if len(pkgs) < 3 and any(x in low for x in ("unknown command", "not recognized", "no such command",
+                                                 "error:", "exception", "no activities")):
+        return True
+    componentish = 0
+    for line in raw.splitlines():
+        s = line.strip()
+        if re.search(r"[A-Za-z][\w.]*/[\w.$]+", s) or "packageName=" in s:
+            componentish += 1
+    if componentish == 0 or len(pkgs) == 0 or componentish > len(pkgs):
+        return True
+    return False
+
+
+_APPOP_LINE = re.compile(
+    r"^(?:Uid mode:\s*|Package mode:\s*)?([A-Z_]+)(?:\s*\(\d+\))?:\s*(?:mode=)?([A-Za-z_]+)"
+)
 
 
 def parse_appops(text):
@@ -245,7 +347,8 @@ def parse_appops(text):
             cur = s[2:]
             result[cur] = {}
         elif cur:
-            m = re.match(r"^(?:Uid mode: |Package mode: )?([A-Z_]+): (\w+)", s)
+            # `OP: allow`, `Uid mode: OP: allow`, `OP (24): allow`, `OP (24): mode=allow`
+            m = _APPOP_LINE.match(s)
             if m and m.group(1) in APPOPS_CHECKED and result[cur].get(m.group(1)) != "allow":
                 result[cur][m.group(1)] = m.group(2)
     return result
@@ -291,6 +394,81 @@ def _setting(adb, ns, key, log, label, failures):
     return "" if out == "null" else out
 
 
+def read_user_packages(adb, failures, log=lambda *_: None):
+    """รายชื่อแอปที่ผู้ใช้ติดตั้ง พร้อม installer ถ้าอ่านได้
+
+    บรรทัด `-i` ที่รูปแบบไม่ตรง หรือคำสั่งพัง จะถอยไปใช้ `pm list packages -3`
+    แล้วบันทึก failed_checks แทนการสแกน 0 แอปแบบเงียบ
+    """
+    raw_i, i_failed = "", False
+    try:
+        raw_i = adb.shell("pm list packages -3 -i", timeout=60)
+    except AdbError as e:
+        if _offline(e):
+            raise
+        i_failed = True
+        log("⚠ อ่านแหล่งติดตั้งแอปไม่ได้: %s" % e)
+    pm = parse_pm_list(raw_i)
+    if pm and not i_failed:
+        return pm
+    user_failed = False
+    try:
+        raw_user = adb.shell("pm list packages -3", timeout=60)
+    except AdbError as e:
+        if _offline(e):
+            raise
+        user_failed = True
+        raw_user = ""
+        log("⚠ อ่านรายชื่อแอปที่ติดตั้งเองไม่ได้: %s" % e)
+    pm = parse_pm_list(raw_user)
+    try:
+        raw_all = adb.shell("pm list packages", timeout=60)
+    except AdbError as e:
+        if _offline(e):
+            raise
+        if not pm:
+            raise AdbError("อ่านรายชื่อแอปไม่ได้ — ตรวจว่ามือถือปลดล็อกและอนุญาต debugging แล้ว")
+        raw_all = ""
+    if not pm and not parse_pm_list(raw_all):
+        raise AdbError("อ่านรายชื่อแอปไม่ได้ — ตรวจว่ามือถือปลดล็อกและอนุญาต debugging แล้ว")
+    if pm and (i_failed or (raw_i.strip() and not parse_pm_list(raw_i))):
+        if "อ่านแหล่งติดตั้งแอป" not in failures:
+            failures.append("อ่านแหล่งติดตั้งแอป")
+        log("อ่านแหล่งที่ติดตั้งไม่ได้ — ใช้แค่รายชื่อแอป จึงถือว่าสแกนไม่ครบ")
+    if user_failed and "อ่านรายชื่อแอปที่ติดตั้งเอง" not in failures:
+        failures.append("อ่านรายชื่อแอปที่ติดตั้งเอง")
+    return pm
+
+
+def attach_dropper_reasons(apps):
+    """ถ้า dumpsys บอกว่าแอปนี้ถูกติดตั้งโดยแอปอื่นที่ไม่ใช่สโตร์ ให้ชี้ตัวดรอปเปอร์"""
+    by = {a.package: a for a in apps}
+    for a in apps:
+        src = ""
+        for cand in (a.initiating, a.originating):
+            cand = _clean_pkg_name(cand)
+            if cand and cand != a.package and cand not in GENERIC_INSTALLERS and cand not in TRUSTED_INSTALLERS:
+                src = cand
+                break
+        if not src:
+            continue
+        a.add("installed_by", "ถูกติดตั้งโดย %s — ถ้าแอปนี้กลับมาหลังถอน ให้ถอนตัวติดตั้งนี้ก่อน" % src, 2)
+        host = by.get(src)
+        if host is not None and not host.has("dropper_host"):
+            host.add("dropper_host", "เป็นตัวติดตั้งของ %s (ดรอปเปอร์ — ถอนตัวนี้ด้วย ไม่งั้นแอปที่โดนถอนจะกลับมา)"
+                     % a.package, 3)
+
+
+def _device_setting(adb, namespace, key, failures, label):
+    """อ่าน settings ถ้าคำสั่งพังให้บันทึก failed_checks แทนการแกล้งว่าค่าว่าง"""
+    try:
+        return adb.setting(namespace, key), True
+    except AdbError as e:
+        if failures is not None and label not in failures:
+            failures.append(label)
+        return "", False
+
+
 def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
     def step(pct, msg):
         if progress:
@@ -299,12 +477,10 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
     step(2, "อ่านข้อมูลเครื่อง...")
     device = adb.device_info()
 
-    step(6, "อ่านรายชื่อแอปที่ติดตั้งเอง...")
-    pm = parse_pm_list(adb.shell("pm list packages -3 -i", timeout=60))
-    if not pm and not parse_pm_list(adb.shell("pm list packages", timeout=60)):
-        raise AdbError("อ่านรายชื่อแอปไม่ได้ — ตรวจว่ามือถือปลดล็อกและอนุญาต debugging แล้ว")
-    log("พบแอปที่ติดตั้งเอง %d แอป" % len(pm))
     failures = []
+    step(6, "อ่านรายชื่อแอปที่ติดตั้งเอง...")
+    pm = read_user_packages(adb, failures, log)
+    log("พบแอปที่ติดตั้งเอง %d แอป" % len(pm))
     pkgs = [p for p in pm if check_pkg_ok(p)]
 
     step(15, "อ่านสิทธิ์และลายเซ็นของแอป...")
@@ -319,11 +495,17 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
         _setting(adb, "secure", "default_input_method", log, "ตรวจคีย์บอร์ด", failures))
 
     step(50, "ตรวจแอปที่ซ่อนไอคอน...")
-    launcher = parse_launcher(_safe_shell(
+    launcher_text = _safe_shell(
         adb, "cmd package query-activities --brief -a android.intent.action.MAIN "
-             "-c android.intent.category.LAUNCHER", log, "ตรวจไอคอน", failures=failures))
-    if len(launcher) < 3:
-        launcher = None   # คำสั่งไม่รองรับ → ไม่ตัดสินเรื่องไอคอน
+             "-c android.intent.category.LAUNCHER", log, "ตรวจไอคอน", failures=failures)
+    if "ตรวจไอคอน" in failures:
+        launcher = None
+    else:
+        launcher = parse_launcher(launcher_text)
+        if launcher_is_untrusted(launcher_text, launcher):
+            failures.append("ตรวจไอคอน")
+            launcher = None
+            log("⚠ ตรวจไอคอนไม่ได้ — ไม่ตัดสินว่าแอปไหนซ่อนไอคอน")
 
     step(58, "ตรวจสิทธิ์พิเศษ (แสดงทับ / ติดตั้งแอป / Restricted settings)...")
     ops = {}
@@ -334,23 +516,27 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
     battery = parse_deviceidle_user(_safe_shell(adb, "dumpsys deviceidle whitelist", log, "ตรวจการจำกัดแบต", failures=failures))
 
     step(66, "ตรวจแอประบบเทียบกับรายการอ้างอิง...")
-    try:
-        sys_out = adb.shell("pm list packages -s", timeout=60)
+    sys_out = _safe_shell(adb, "pm list packages -s", log, "ตรวจแอประบบ", 60, failures)
+    if "ตรวจแอประบบ" in failures:
+        system_pkgs, system_list_ok = [], False
+        has_baseline, extra_system = False, []
+    else:
         system_pkgs = [l.split(":", 1)[1].strip() for l in sys_out.splitlines() if l.startswith("package:")]
-    except AdbError:
-        system_pkgs = []
-    has_baseline, extra_system = compare_baseline(device, system_pkgs) if system_pkgs else (False, [])
+        system_list_ok = True
+        has_baseline, extra_system = compare_baseline(device, system_pkgs) if system_pkgs else (False, [])
 
     step(72, "วิเคราะห์ความเสี่ยง...")
     apps = []
     for pkg in pkgs:
         d = pinfo.get(pkg, {})
         app = AppResult(package=pkg, installer=pm[pkg] or d.get("installer", ""),
+                        initiating=d.get("initiating", ""), originating=d.get("originating", ""),
                         version=d.get("version", ""), first_install=d.get("first_install", ""),
                         granted=sorted(p for p in d.get("granted", ()) if p in SHOWN_PERMS),
                         sig_hashcodes=d.get("sigs", []), appops=ops.get(pkg, {}))
         score_app(app, iocs, official_db, admins, acc, notif, sms_default, ime, launcher, battery)
         apps.append(app)
+    attach_dropper_reasons(apps)
 
     if deep:
         candidates = [a for a in apps if needs_deep_check(a)]
@@ -368,7 +554,7 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
             elif err:                          # ดึงไฟล์แอปตัวนี้ไม่ได้ = หมายเหตุเฉพาะแอปนี้
                 app.note("deep_failed", "ตรวจลายเซ็นไม่ได้ (ดึงไฟล์ APK ไม่ได้) — ผลของแอปนี้มาจากสิทธิ์และพฤติกรรมเท่านั้น")
 
-    flags = device_flags(adb, device, has_baseline, extra_system)
+    flags = device_flags(adb, device, has_baseline, extra_system, failures, system_list_ok)
     if failures:
         flags.insert(0, DeviceFlag("high", "สแกนไม่ครบ — ตรวจไม่ได้: %s (มือถือหลุดหรือไม่ตอบ) "
                                            "ต่อสายใหม่แล้วสแกนซ้ำ ห้ามใช้ผลนี้สรุปว่าเครื่องปลอดภัย"
@@ -528,10 +714,10 @@ def deep_check(adb, app, official_db, log=print):
     return app
 
 
-def device_flags(adb, device, has_baseline, extra_system):
+def device_flags(adb, device, has_baseline, extra_system, failures=None, system_list_ok=True):
     flags = []
-    wifi = adb.setting("global", "adb_wifi_enabled")
-    if wifi == "1":
+    wifi, wifi_ok = _device_setting(adb, "global", "adb_wifi_enabled", failures, "ตรวจ Wireless debugging")
+    if wifi_ok and wifi == "1":
         if adb.is_wireless:
             flags.append(DeviceFlag("info", "Wireless debugging เปิดอยู่ (ร้านเชื่อมต่อผ่าน WiFi) — ปิดก่อนคืนเครื่อง"))
         else:
@@ -550,22 +736,23 @@ def device_flags(adb, device, has_baseline, extra_system):
     if 0 < sdk < MIN_SUPPORTED_SDK:
         flags.append(DeviceFlag("warn", "Android %s — ไม่ได้รับแพตช์ความปลอดภัยแล้ว ไม่ควรใช้ทำธุรกรรม"
                                 % device.get("android", "?")))
-    consent = adb.setting("global", "package_verifier_user_consent")
-    verifier = adb.setting("global", "package_verifier_enable")
-    if consent == "-1" or verifier == "0":
-        flags.append(DeviceFlag("high", "Google Play Protect ถูกปิด — เปิดคืนก่อนคืนเครื่อง"))
-    elif consent == "1":
-        flags.append(DeviceFlag("ok", "Google Play Protect เปิดอยู่"))
-    else:
-        flags.append(DeviceFlag("info", "ตรวจสถานะ Play Protect ไม่ได้ — ดูเองใน Play Store > Play Protect"))
-    if has_baseline:
+    consent, consent_ok = _device_setting(adb, "global", "package_verifier_user_consent", failures, "ตรวจ Play Protect")
+    verifier, verifier_ok = _device_setting(adb, "global", "package_verifier_enable", failures, "ตรวจ Play Protect")
+    if consent_ok and verifier_ok:
+        if consent == "-1" or verifier == "0":
+            flags.append(DeviceFlag("high", "Google Play Protect ถูกปิด — เปิดคืนก่อนคืนเครื่อง"))
+        elif consent == "1":
+            flags.append(DeviceFlag("ok", "Google Play Protect เปิดอยู่"))
+        else:
+            flags.append(DeviceFlag("info", "ตรวจสถานะ Play Protect ไม่ได้ — ดูเองใน Play Store > Play Protect"))
+    if system_list_ok and has_baseline:
         if extra_system:
             shown = ", ".join(extra_system[:8]) + (" …" if len(extra_system) > 8 else "")
             flags.append(DeviceFlag("high", "แอประบบไม่ตรงกับเครื่องสะอาดรุ่นเดียวกัน %d แอป: %s "
                                             "(อาจเป็นมัลแวร์ในเฟิร์มแวร์ ต้องแฟลชรอม)" % (len(extra_system), shown)))
         else:
             flags.append(DeviceFlag("ok", "แอประบบตรงกับรายการอ้างอิงของรุ่นนี้"))
-    else:
+    elif system_list_ok:
         flags.append(DeviceFlag("info", "ยังไม่มีรายการแอประบบอ้างอิงของรุ่นนี้ — บันทึกได้จากเครื่องสะอาดรุ่นเดียวกัน"))
     tags = {x.strip() for x in (device.get("tags") or "").split(",")}
     bad_tags = sorted(tags & {"test-keys", "dev-keys"})

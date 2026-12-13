@@ -8,6 +8,11 @@ ADB จำลองสำหรับทดสอบ — ตอบเหมื�
 ไฟล์ APK ที่ 'pull' ได้ อยู่ในโฟลเดอร์ FAKE_APK_DIR ชื่อ <scenario>__<package>.apk
 สถานะ (ถอน/ปิดใช้งาน/ปลดผู้ดูแล) จำไว้ใน FAKE_STATE_FILE (ค่าเริ่มต้น <FAKE_APK_DIR>/.fakestate_<scenario>.json)
 FAKE_DUAL=<pkg> มีสำเนาในพื้นที่ที่สอง (ผู้ใช้ 999) · FAKE_STICKY=<pkg> ถูกติดตั้งกลับทันที · FAKE_DPM_OK=1 ปลดผู้ดูแลได้
+FAKE_PM_SUFFIX=uid:10123 ต่อท้ายบรรทัด pm -i · FAKE_PM_I_GARBAGE=1 บรรทัด -i อ่านไม่ได้
+FAKE_PM_PATH_ERROR=1 pm path โยน SecurityException · FAKE_LIST_USERS_BAD=1 รูปแบบ pm list users ไม่รู้จัก
+FAKE_UNINSTALL_ERROR=CODE ถอนแอปแอดมินล้มด้วยรหัสนี้จนกว่าจะปลด dpm · FAKE_LAUNCHER_TEXT=... แทนผล query-activities
+FAKE_SYS_FAIL=1 pm list packages -s พัง · FAKE_SETTING_FAIL=key,key settings get พัง · FAKE_TRACE=path บันทึกคำสั่ง shell
+FAKE_INITIATING=pkg / FAKE_ORIGINATING=pkg ใส่ใน dumpsys package ของแอปเดียว
 """
 
 import json
@@ -126,6 +131,14 @@ if STATE.get("admin_removed"):
 POPUP_APP = "com.ads.popper" if SCENARIO == "shop" else ""
 
 
+def admin_block(pkg):
+    """แอปที่เป็น device admin ถอนไม่ได้จนกว่า dpm จะปลด — รหัสเริ่มต้นคือ DEVICE_POLICY"""
+    if STATE.get("admin_removed") or pkg != ADMIN:
+        return None
+    code = os.environ.get("FAKE_UNINSTALL_ERROR") or "DELETE_FAILED_DEVICE_POLICY_MANAGER"
+    return "Failure [%s]" % code
+
+
 def out(s=""):
     sys.stdout.write(s + "\n")
     sys.exit(0)
@@ -158,38 +171,68 @@ def dumpsys_packages():
 
 
 def shell(c):
+    trace = os.environ.get("FAKE_TRACE")
+    if trace:
+        with open(trace, "a") as f:
+            f.write(c + "\n")
     if c.startswith("getprop "):
         out({"ro.product.brand": "samsung", "ro.product.manufacturer": "samsung", "ro.product.model": "SM-A156E",
              "ro.build.version.release": "12" if SDK == "31" else "15", "ro.build.version.sdk": SDK,
              "ro.build.version.security_patch": PATCH, "ro.build.fingerprint": "samsung/a15/test",
              "ro.build.tags": TAGS, "ro.boot.verifiedbootstate": VBOOT,
              "ro.serialno": os.environ.get("FAKE_HWSERIAL", "R58W12ABCDE")}.get(c.split()[1], ""))
+    if c == "pm list packages -3":
+        out("\n".join("package:" + p for p in APPS))
     if c == "pm list packages -3 -i":
-        out("\n".join("package:%s  installer=%s" % kv for kv in APPS.items()))
+        if os.environ.get("FAKE_PM_I_GARBAGE"):
+            out("warning: extended installer metadata is not available on this device")
+        suffix = os.environ.get("FAKE_PM_SUFFIX", "")
+        out("\n".join("package:%s  installer=%s%s" % (k, v, (" " + suffix) if suffix else "") for k, v in APPS.items()))
     if c.startswith("pm list packages -i "):
         p = c.split()[-1]
         out("package:%s  installer=%s" % (p, APPS[p]) if p in APPS else "")
     if c == "pm list packages":
         out("\n".join("package:" + p for p in SYSTEM + list(APPS)))
     if c == "pm list packages -s":
+        if os.environ.get("FAKE_SYS_FAIL"):
+            sys.stderr.write("java.lang.SecurityException: Shell does not have permission to list system packages\n")
+            sys.exit(255)
         out("\n".join("package:" + p for p in SYSTEM))
     if c == "dumpsys package packages":
         out(dumpsys_packages())
+    if c.startswith("dumpsys package "):
+        p = c.split()[-1]
+        inst = ALL_APPS.get(p) or "null"
+        initiating = os.environ.get("FAKE_INITIATING", "")
+        body = "  Package [%s] (1):\n    installerPackageName=%s\n" % (p, inst)
+        if initiating:
+            body += ("    installSource: installerPackageName=%s initiatingPackageName=%s originatingPackageName=%s\n"
+                     % (inst, initiating, os.environ.get("FAKE_ORIGINATING") or "null"))
+        out(body)
     if c == "dumpsys device_policy":   # รูปแบบจริงของ ActiveAdmin.dump()
         out("Current Device Policy Manager state:\n  Immutable state:\n    mHasFeature=true\n"
             "  Enabled Device Admins (User 0, provisioningState: 0):\n"
             + ("    %s/.AdminReceiver:\n      uid=10234\n      testOnlyAdmin=false\n      policies:\n"
                "        force-lock\n" % ADMIN if ADMIN else "")
             + "  Device Owner:\n    admin=null\n")
-    if c.startswith("settings get"):
-        key = c.split()[-1]
-        out({"enabled_accessibility_services": ACC, "enabled_notification_listeners": NOTIF,
-             "sms_default_application": "com.samsung.android.messaging", "enabled_input_methods": IME,
-             "default_input_method": IME, "adb_wifi_enabled": WIFI, "package_verifier_user_consent": CONSENT,
-             "package_verifier_enable": "null"}.get(key, "null") or "null")
-    if c.startswith("settings put"):
-        out()
+    if c.startswith("settings "):
+        parts = c.split()
+        if "put" in parts:
+            out()
+        if "get" in parts:
+            key = parts[-1]
+            fail_keys = {x for x in os.environ.get("FAKE_SETTING_FAIL", "").split(",") if x}
+            if key in fail_keys:
+                sys.stderr.write("Error: settings provider died reading %s\n" % key)
+                sys.exit(1)
+            out({"enabled_accessibility_services": ACC, "enabled_notification_listeners": NOTIF,
+                 "sms_default_application": "com.samsung.android.messaging", "enabled_input_methods": IME,
+                 "default_input_method": IME, "adb_wifi_enabled": WIFI, "package_verifier_user_consent": CONSENT,
+                 "package_verifier_enable": "null"}.get(key, "null") or "null")
     if c.startswith("cmd package query-activities"):
+        custom = os.environ.get("FAKE_LAUNCHER_TEXT")
+        if custom is not None:
+            out(custom.replace("\\n", "\n"))
         out("%d activities found:\n" % len(LAUNCHER) + "\n".join("  Activity #%d:\n    %s/.Main" % (i, p)
                                                                  for i, p in enumerate(LAUNCHER)))
     if c.startswith("for p in "):
@@ -208,14 +251,25 @@ def shell(c):
         out("\n".join(res))
     if c == "dumpsys deviceidle whitelist":
         out("system-excidle,com.android.shell,2000\nuser,com.pea.billpay,10234\nuser,com.whatsapp,10180")
+    if c.startswith("pm list packages -U"):
+        p = c.split()[-1]
+        out("package:%s uid:%d" % (p, 10000 + (sum(ord(ch) for ch in p) % 10000)))
     if c.startswith("pm path "):
+        if os.environ.get("FAKE_PM_PATH_ERROR"):
+            sys.stderr.write("Exception occurred while executing 'path':\njava.lang.SecurityException: query users\n")
+            sys.exit(255)
         parts = c.split()
         p, uid = parts[-1], int(parts[3]) if "--user" in parts else 0
         out("package:/data/app/~~x==/%s-1/base.apk" % p if installed(p, uid) else "")
     if c == "pm list users":
+        if os.environ.get("FAKE_LIST_USERS_BAD"):
+            out("Users:\n\t(not available on this OEM)\n")
         out("Users:\n" + "\n".join("\tUserInfo{%d:%s:c13} running" % u for u in USERS))
     if c.startswith("pm uninstall --user ") or c.startswith("cmd package uninstall --user "):
         parts = c.split()
+        blocked = admin_block(parts[-1])
+        if blocked:
+            failure(blocked)
         failure(remove(parts[-1], int(parts[parts.index("--user") + 1])))
     if c.startswith("dpm remove-active-admin"):
         if os.environ.get("FAKE_DPM_OK"):
@@ -287,8 +341,9 @@ def main(argv):
     if cmd == "disconnect":
         out("disconnected everything")
     if cmd == "uninstall":
-        if argv[1] == ADMIN:
-            failure("Failure [DELETE_FAILED_DEVICE_POLICY_MANAGER]")
+        blocked = admin_block(argv[1])
+        if blocked:
+            failure(blocked)
         failure(remove(argv[1], 0) if installed(argv[1], 0) else "Failure [DELETE_FAILED_INTERNAL_ERROR]")
     if cmd == "pull":
         if os.environ.get("FAKE_PULL_FAIL"):          # ดึงไม่ได้ แต่มือถือยังต่ออยู่
