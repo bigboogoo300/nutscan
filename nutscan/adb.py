@@ -137,6 +137,10 @@ class Adb:
             return ""
 
     # ---- การเชื่อมต่อ ----
+    def mdns_services(self):
+        """ข้อความดิบจาก `adb mdns services` (รายการมือถือ Wireless debugging ในวง WiFi)"""
+        return self.run("mdns", "services", use_serial=False, timeout=15)
+
     def devices(self):
         out = self.run("devices", "-l", use_serial=False, timeout=20)
         result = []

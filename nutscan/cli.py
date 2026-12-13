@@ -7,6 +7,8 @@ import sys
 
 from . import actions
 from .adb import Adb, AdbError, download_platform_tools
+from .qrcode import encode as encode_qr, new_pairing_credentials, pairing_payload, to_ascii
+from .wifi_adb import PairingCancelled, connect_discovered, run_qr_pairing
 from .apkinfo import analyze_apk
 from .config import APP_NAME, APP_VERSION, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK
 from .errors import friendly_error
@@ -37,11 +39,15 @@ def main(argv):
     sub.add_parser("devices", help="แสดงมือถือที่เชื่อมต่อ")
     sub.add_parser("get-adb", help="ดาวน์โหลด ADB จาก Google")
     sub.add_parser("update-ioc", help="อัปเดตฐานข้อมูล stalkerware")
-    p = sub.add_parser("pair", help="จับคู่ Wireless debugging")
+    p = sub.add_parser("pair", help="จับคู่ Wireless debugging ด้วย IP:พอร์ต และรหัส")
     p.add_argument("address")
     p.add_argument("code")
-    p = sub.add_parser("connect", help="เชื่อมต่อผ่าน WiFi")
+    p = sub.add_parser("pair-qr", help="จับคู่ด้วย QR แล้วเชื่อมต่อเอง (ไม่ต้องพิมพ์ IP/รหัส)")
+    p.add_argument("--timeout", type=int, default=90, help="เวลารอให้มือถือสแกน QR (วินาที)")
+    p = sub.add_parser("connect", help="เชื่อมต่อผ่าน WiFi ด้วย IP:พอร์ต")
     p.add_argument("address")
+    p = sub.add_parser("wifi", help="ค้นหาและเชื่อมต่อมือถือที่เปิด Wireless debugging ในวง WiFi")
+    p.add_argument("index", nargs="?", type=int, help="ลำดับเครื่อง ถ้าพบหลายเครื่อง (เริ่มที่ 1)")
     p = sub.add_parser("scan", help="สแกนเครื่อง")
     p.add_argument("--no-deep", action="store_true", help="ไม่ดึง APK มาตรวจลายเซ็น/ไลบรารี")
     p.add_argument("--all", action="store_true", help="แสดงแอปปกติด้วย")
@@ -108,8 +114,36 @@ def main(argv):
         if a.cmd == "pair":
             print(adb.pair(a.address, a.code))
             return 0
+        if a.cmd == "pair-qr":
+            service, password = new_pairing_credentials()
+            print(to_ascii(encode_qr(pairing_payload(service, password)).matrix()))
+            print()
+            print("สแกน QR นี้บนมือถือ:")
+            print("การแก้ไขข้อบกพร่องแบบไร้สาย → จับคู่อุปกรณ์ด้วยคิวอาร์โค้ด")
+            print("(Android 11 ขึ้นไป, WiFi วงเดียวกับคอมนี้ — ไม่ต้องพิมพ์อะไร)")
+            try:
+                result = run_qr_pairing(adb, service, password, timeout=a.timeout,
+                                        on_status=lambda text: print(text, flush=True))
+            except (KeyboardInterrupt, PairingCancelled):
+                print("\nยกเลิกแล้ว")
+                return 2
+            print("%s %s" % (result["status"], result["address"]))
+            return 0
         if a.cmd == "connect":
             print(adb.connect(a.address))
+            return 0
+        if a.cmd == "wifi":
+            message, targets = connect_discovered(adb, a.index)
+            if message is None:
+                print("พบ %d เครื่อง — สั่ง wifi <ลำดับ> เพื่อเชื่อมต่อ เช่น wifi 1" % len(targets))
+                for i, service in enumerate(targets, 1):
+                    print("%d  %-28s %s" % (i, service.name, service.address))
+                return 0
+            if len(targets) > 1:
+                for i, service in enumerate(targets, 1):
+                    mark = ">" if i == a.index else " "
+                    print("%s%d  %-28s %s" % (mark, i, service.name, service.address))
+            print(message)
             return 0
 
         _pick_device(adb)

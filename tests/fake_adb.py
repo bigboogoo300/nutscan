@@ -8,6 +8,7 @@ ADB จำลองสำหรับทดสอบ — ตอบเหมื�
 ไฟล์ APK ที่ 'pull' ได้ อยู่ในโฟลเดอร์ FAKE_APK_DIR ชื่อ <scenario>__<package>.apk
 สถานะ (ถอน/ปิดใช้งาน/ปลดผู้ดูแล) จำไว้ใน FAKE_STATE_FILE (ค่าเริ่มต้น <FAKE_APK_DIR>/.fakestate_<scenario>.json)
 FAKE_DUAL=<pkg> มีสำเนาในพื้นที่ที่สอง (ผู้ใช้ 999) · FAKE_STICKY=<pkg> ถูกติดตั้งกลับทันที · FAKE_DPM_OK=1 ปลดผู้ดูแลได้
+FAKE_MDNS=list ตอบ `adb mdns services` ด้วย FAKE_MDNS_BODY · unsupported / unavailable จำลอง ADB ที่ใช้ mDNS ไม่ได้
 """
 
 import json
@@ -280,6 +281,18 @@ def main(argv):
         out("List of devices attached\nR58W12ABCDE            %s usb:1-1 transport_id:1\n" % os.environ["FAKE_STATE"])
     if cmd == "devices":
         out("List of devices attached\nR58W12ABCDE            device usb:1-1 product:a15 model:SM_A156E device:a15\n")
+    if cmd == "mdns":
+        mode = os.environ.get("FAKE_MDNS", "")
+        if mode == "unsupported":
+            sys.stderr.write("adb: unknown command mdns\n")
+            sys.exit(1)
+        if mode == "unavailable":
+            sys.stderr.write("ERROR: mdns discovery not available\n")
+            sys.exit(1)
+        if mode == "list":
+            out("List of discovered mdns services\n" + os.environ.get("FAKE_MDNS_BODY", ""))
+        sys.stderr.write("fake adb: unknown command mdns\n")
+        sys.exit(1)
     if cmd == "pair":
         out("Successfully paired to %s [guid=adb-x]" % argv[1])
     if cmd == "connect":
