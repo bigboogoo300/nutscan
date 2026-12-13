@@ -2,7 +2,6 @@
 """หน้าจอโปรแกรม NutScan (tkinter — มากับ Python บน Windows/Mac อยู่แล้ว)"""
 
 import os
-import re
 import threading
 import time
 import tkinter as tk
@@ -13,6 +12,9 @@ from tkinter import messagebox, simpledialog, ttk
 
 from . import actions, appkind, families, popups, reported_apps
 from .adb import Adb, AdbError, download_platform_tools
+from .qrcode import encode as encode_qr, new_pairing_credentials, pairing_payload
+from .wifi_adb import (STATUS_DONE, STATUS_WAIT, PairingCancelled, connect_target, discover_connect_targets,
+                       normalize_endpoint, run_qr_pairing)
 from .config import (APP_NAME, APP_VERSION, IS_WINDOWS, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER,
                      LEVEL_SUSPECT)
 from .errors import friendly_error
@@ -36,6 +38,7 @@ THEMES = {
         FIELD="#ffffff", SELECT="#cfe3f7", HEAD_BG="#eef2f6", HEAD_HOVER="#e3e9ef", TROUGH="#e3e8ed",
         LOG_BG="#1e2a2f", LOG_FG="#d6e2e7", STEP_OFF="#e6eaee", STEP_OFF_FG="#8a949e", STEP_SEP="#a6adb4",
         DOT_OFF="#b0b7be", DOT_OK="#2e7d32", DOT_WARN="#e0a800", TIP_BG="#263238",
+        QR_DARK="#000000", QR_LIGHT="#ffffff",
         LEVEL_STYLE={LEVEL_DANGER: ("#c62828", "#fdecec", "#fde4e4"), LEVEL_HIGH: ("#d84315", "#fff1e8", "#ffeadd"),
                      LEVEL_SUSPECT: ("#9a6b00", "#fff8e1", "#fff6d6"), LEVEL_OK: ("#2e7d32", "#ecf7ee", "#ffffff")},
         FLAG_COLORS={"high": "#c62828", "warn": "#d84315", "info": "#66727f", "ok": "#2e7d32"}),
@@ -50,6 +53,7 @@ THEMES = {
         FIELD="#262626", SELECT="#4A3215", HEAD_BG="#262626", HEAD_HOVER="#303030", TROUGH="#2A2A2A",
         LOG_BG="#0A0A0A", LOG_FG="#CFCFCF", STEP_OFF="#262626", STEP_OFF_FG="#7A7A7A", STEP_SEP="#5C5C5C",
         DOT_OFF="#5C5C5C", DOT_OK="#3DDC84", DOT_WARN="#FFC107", TIP_BG="#333333",
+        QR_DARK="#000000", QR_LIGHT="#ffffff",
         LEVEL_STYLE={LEVEL_DANGER: ("#FF6B6B", "#3A1A1A", "#2D1515"), LEVEL_HIGH: ("#FF9A4D", "#3A2614", "#2D1D10"),
                      LEVEL_SUSPECT: ("#FFD54F", "#38321A", "#2B2614"), LEVEL_OK: ("#3DDC84", "#173326", "#1F1F1F")},
         FLAG_COLORS={"high": "#FF6B6B", "warn": "#FF9A4D", "info": "#9A9A9A", "ok": "#3DDC84"}),
@@ -101,6 +105,8 @@ DOT_OFF = THEMES["green"]["DOT_OFF"]
 DOT_OK = THEMES["green"]["DOT_OK"]
 DOT_WARN = THEMES["green"]["DOT_WARN"]
 TIP_BG = THEMES["green"]["TIP_BG"]
+QR_DARK = THEMES["green"]["QR_DARK"]
+QR_LIGHT = THEMES["green"]["QR_LIGHT"]
 LEVEL_STYLE = THEMES["green"]["LEVEL_STYLE"]
 FLAG_COLORS = THEMES["green"]["FLAG_COLORS"]
 
@@ -108,6 +114,24 @@ FLAG_COLORS = THEMES["green"]["FLAG_COLORS"]
 def apply_theme(name):
     """ตั้งชุดสีทั้งโปรแกรม (เรียกก่อนสร้างหน้าต่าง)"""
     globals().update(THEMES.get(name) or THEMES["green"])
+
+
+def paint_qr_canvas(canvas, matrix, dark, light, module_px=7):
+    """วาดตาราง QR ลง Canvas หนึ่งช่องต่อหนึ่งโมดูล คืนขนาดเป็นพิกเซล"""
+    canvas.delete("all")
+    if not matrix:
+        canvas.configure(width=1, height=1, bg=light, highlightthickness=0)
+        return 0
+    module_px = max(1, int(module_px))
+    n = len(matrix)
+    size = n * module_px
+    canvas.configure(width=size, height=size, bg=light, highlightthickness=0)
+    for y, row in enumerate(matrix):
+        for x, bit in enumerate(row):
+            if bit:
+                canvas.create_rectangle(x * module_px, y * module_px, (x + 1) * module_px, (y + 1) * module_px,
+                                        fill=dark, outline=dark)
+    return size
 
 STEPS = ("เชื่อมต่อมือถือ", "สแกน", "จัดการแอป", "ใบผลตรวจ & จบงาน")
 
@@ -122,10 +146,15 @@ OPPO/realme: อาจต้องเปิด "Disable permission monitoring"
 1) ตัวเลือกสำหรับนักพัฒนา > เปิด "การแก้จุดบกพร่อง USB"
 2) เสียบสาย > ปลดล็อกจอ > กด "อนุญาต" > กด "รีเฟรช"
 
-แบบ WiFi (Android 11+, WiFi วงเดียวกัน)
-1) เปิด "การแก้จุดบกพร่องแบบไร้สาย" > "จับคู่อุปกรณ์ด้วยรหัส"
-2) กด "เชื่อมต่อผ่าน WiFi" ในโปรแกรม ใส่ IP:พอร์ต + รหัส 6 หลัก แล้วกดจับคู่
-3) ใส่ IP:พอร์ต จากหน้าหลักของการแก้จุดบกพร่องแบบไร้สาย
+แบบ WiFi (Android 11 ขึ้นไป, WiFi วงเดียวกัน) — ไม่ต้องพิมพ์
+1) กด "จับคู่ด้วย QR"
+2) บนมือถือ: การแก้ไขข้อบกพร่องแบบไร้สาย → จับคู่อุปกรณ์ด้วยคิวอาร์โค้ด
+   แล้วส่องกล้องที่ QR โปรแกรมจะจับคู่และเชื่อมต่อให้เอง
+3) มือถือที่เคยจับคู่ไว้แล้ว: กด "ค้นหาใน WiFi"
+
+ถ้าค้นหาไม่เจอ (เครือข่ายบล็อก mDNS หรือ Android เก่า): กด "กรอก IP"
+1) เปิด "จับคู่อุปกรณ์ด้วยรหัสจับคู่" ใส่ IP:พอร์ต + รหัส 6 หลัก แล้วกดจับคู่
+2) ใส่ IP:พอร์ต จากหน้าหลักของการแก้ไขข้อบกพร่องแบบไร้สาย
    (คนละพอร์ตกับตอนจับคู่) ในช่อง "เชื่อมต่อ" แล้วกดเชื่อมต่อ"""
 
 STEPS_HELP = """ขั้นตอนช่างหน้าร้าน (15–30 นาที)
@@ -204,6 +233,11 @@ class NutScanApp:
         self.log_actions = actions.ActionLog()
         self.vt_key = os.environ.get("VT_API_KEY", "")
         self.busy = False
+        self._qr_win = None
+        self._qr_phase = ""
+        self._qr_status_var = None
+        self._qr_cancel = None
+        self._disc_win = None
         self.level_filter = None
         self.reported = False
         self.app_buttons = []
@@ -411,9 +445,17 @@ class NutScanApp:
         self.adb_btn = ttk.Button(c, text="⬇ ดาวน์โหลด ADB (ครั้งแรกครั้งเดียว)", command=self.get_adb,
                                   style="Soft.TButton")
         ToolTip(self.adb_btn, "โหลดโปรแกรม ADB จาก Google ประมาณ 7–15 MB ใช้สั่งงานมือถือ", self.f_small)
-        self.wifi_btn = self._btn(row, "▸ WiFi", self._toggle_wifi, "Link.TButton",
-                                  tip="เชื่อมต่อแบบไร้สาย (Android 11 ขึ้นไป)", side="right")
+        self.wifi_btn = self._btn(row, "▸ กรอก IP", self._toggle_wifi, "Link.TButton",
+                                  tip="ใส่ IP:พอร์ต และรหัสเอง ถ้า QR หรือการค้นหาใช้ไม่ได้", side="right")
+        self._btn(c, "จับคู่ด้วย QR", self.do_qr_pair, "Accent.TButton",
+                  tip="ให้มือถือสแกน QR แล้วโปรแกรมจับคู่และเชื่อมต่อให้เอง (Android 11 ขึ้นไป)",
+                  fill="x", pady=(6, 0))
+        self._btn(c, "ค้นหาใน WiFi", self.do_wifi_discover,
+                  tip="เชื่อมต่อมือถือที่เปิดการแก้ไขข้อบกพร่องแบบไร้สายและจับคู่ไว้แล้ว",
+                  fill="x", pady=(4, 0))
         self.wifi_box = tk.Frame(c, bg=CARD)
+        ttk.Label(self.wifi_box, text="ใช้เมื่อ QR หรือการค้นหาใช้ไม่ได้", style="Muted.TLabel").pack(
+            anchor="w", pady=(0, 2))
         for lbl, attr, width in (("จับคู่ IP:พอร์ต", "pair_addr", 16), ("รหัส 6 หลัก", "pair_code", 8)):
             fr = tk.Frame(self.wifi_box, bg=CARD)
             fr.pack(fill="x", pady=2)
@@ -600,10 +642,10 @@ class NutScanApp:
     def _toggle_wifi(self):
         if self.wifi_box.winfo_ismapped():
             self.wifi_box.pack_forget()
-            self.wifi_btn.configure(text="▸ WiFi")
+            self.wifi_btn.configure(text="▸ กรอก IP")
         else:
             self.wifi_box.pack(fill="x", pady=(6, 0))
-            self.wifi_btn.configure(text="▾ WiFi")
+            self.wifi_btn.configure(text="▾ กรอก IP")
 
     def _toggle_log(self):
         if self.logbox.winfo_ismapped():
@@ -637,7 +679,7 @@ class NutScanApp:
                      ("กดการ์ดสีด้านบนเพื่อกรองตามระดับ\nดับเบิลคลิกแถว = ค้นชื่อแอปใน Google", "note")]
         else:
             parts = [("เริ่มต้นใช้งาน", "title"), ("\n\n", None),
-                     ("1. ", "head"), ("เสียบสายหรือเชื่อมต่อ WiFi แล้วกด รีเฟรช\n", None),
+                     ("1. ", "head"), ("เสียบสาย หรือกด จับคู่ด้วย QR / ค้นหาใน WiFi\n", None),
                      ("2. ", "head"), ("กด เริ่มสแกน (หรือปุ่ม F5)\n", None),
                      ("3. ", "head"), ("เลือกแอปที่เป็นสีแดง/ส้ม เพื่อดูเหตุผลและจัดการ\n", None),
                      ("4. ", "head"), ("ออกใบผลตรวจลูกค้า แล้วกด จบงาน\n\n", None),
@@ -784,26 +826,225 @@ class NutScanApp:
                     done, "กำลังดาวน์โหลด ADB...")
 
     def do_pair(self):
-        addr, code = self.pair_addr.get().strip(), self.pair_code.get().strip()
+        addr, code = normalize_endpoint(self.pair_addr.get()), self.pair_code.get().strip()
         if not addr or not code:
-            messagebox.showinfo(APP_NAME, "ใส่ IP:พอร์ต และรหัส 6 หลักจากหน้า 'จับคู่อุปกรณ์ด้วยรหัส'")
+            messagebox.showinfo(APP_NAME, "ใส่ IP:พอร์ต และรหัส 6 หลักจากหน้า 'จับคู่อุปกรณ์ด้วยรหัสจับคู่'")
             return
 
         def done(out):
             self.log(out)
             self.log("จับคู่แล้ว → ใส่ IP:พอร์ต ของหน้าหลักในช่อง 'เชื่อมต่อ'")
+            host = addr.split("]:")[0].lstrip("[") if addr.startswith("[") else addr.rsplit(":", 1)[0]
             self.conn_addr.delete(0, "end")
-            self.conn_addr.insert(0, addr.split(":")[0] + ":")
+            self.conn_addr.insert(0, host + ":")
             self.conn_addr.focus_set()
         self.run_bg(lambda: self.adb.pair(addr, code), done, "กำลังจับคู่...")
 
     def do_connect(self):
-        addr = self.conn_addr.get().strip()
-        if not re.match(r"^[\w.\-]+:\d+$", addr):
+        addr = normalize_endpoint(self.conn_addr.get())
+        if not addr:
             messagebox.showinfo(APP_NAME, "ใส่ในรูปแบบ 192.168.1.50:41234")
             return
         self.run_bg(lambda: self.adb.connect(addr), lambda out: (self.log(out), self.refresh_devices()),
                     "กำลังเชื่อมต่อ...")
+
+    def do_qr_pair(self):
+        """เปิด QR ให้มือถือสแกน แล้วจับคู่และเชื่อมต่อให้เองในเธรดพื้นหลัง"""
+        if not self.adb.path:
+            messagebox.showinfo(APP_NAME, "ไม่พบ ADB — กดปุ่ม 'ดาวน์โหลด ADB' ก่อน")
+            return
+        if self._qr_win is not None and self._qr_win.winfo_exists():
+            self._qr_win.lift()
+            return
+        service, password = new_pairing_credentials()
+        matrix = encode_qr(pairing_payload(service, password)).matrix()
+        win = tk.Toplevel(self.root)
+        win.title("จับคู่ด้วย QR")
+        win.configure(bg=CARD)
+        win.resizable(False, False)
+        try:
+            win.attributes("-topmost", True)
+        except tk.TclError:
+            pass
+        self._qr_win = win
+        self._qr_phase = STATUS_WAIT
+        cancel = threading.Event()
+        self._qr_cancel = cancel
+        status_var = tk.StringVar(value=STATUS_WAIT)
+        self._qr_status_var = status_var
+        ttk.Label(win, text="รอสแกน QR  →  กำลังจับคู่  →  กำลังเชื่อมต่อ  →  เชื่อมต่อสำเร็จ!",
+                  style="Muted.TLabel").pack(anchor="w", padx=16, pady=(14, 4))
+        status_lbl = tk.Label(win, textvariable=status_var, font=self.f_h, bg=CARD, fg=BRAND, wraplength=360,
+                              justify="left")
+        status_lbl.pack(anchor="w", padx=16, pady=(0, 8))
+        holder = tk.Frame(win, bg=QR_LIGHT, padx=8, pady=8)
+        holder.pack(padx=16)
+        canvas = tk.Canvas(holder, bg=QR_LIGHT, highlightthickness=0)
+        canvas.pack()
+        paint_qr_canvas(canvas, matrix, QR_DARK, QR_LIGHT, 7)
+        tk.Label(win, text="บนมือถือ: การแก้ไขข้อบกพร่องแบบไร้สาย → จับคู่อุปกรณ์ด้วยคิวอาร์โค้ด\n"
+                 "แล้วส่องกล้องที่ QR นี้ (Android 11 ขึ้นไป, WiFi วงเดียวกับคอม)\n"
+                 "ไม่ต้องพิมพ์ IP หรือรหัส", font=self.f_small, bg=CARD, fg=INK, justify="left").pack(
+                     anchor="w", padx=16, pady=10)
+
+        def close():
+            if self._qr_phase == STATUS_WAIT:
+                cancel.set()
+            if win.winfo_exists():
+                win.destroy()
+
+        ttk.Button(win, text="ยกเลิก", command=close).pack(pady=(0, 14))
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.bind("<Escape>", lambda _e: close())
+        win.update_idletasks()
+        win.geometry("+%d+%d" % (self.root.winfo_rootx() + 48, self.root.winfo_rooty() + 48))
+
+        def on_status(text):
+            self._qr_phase = text
+
+            def _do(text=text):
+                self.status_var.set(text)
+                if text != STATUS_DONE:
+                    self.log(text)
+                if self._qr_status_var is not None:
+                    try:
+                        self._qr_status_var.set(text)
+                    except tk.TclError:
+                        pass
+            self.root.after(0, _do)
+
+        def work():
+            try:
+                result = run_qr_pairing(self.adb, service, password, is_cancelled=cancel.is_set, on_status=on_status)
+                err = None
+            except PairingCancelled:
+                return
+            except Exception as exc:  # noqa: BLE001
+                result, err = None, exc
+
+            def finish():
+                if err:
+                    msg = friendly_error(err)
+                    self.log("ผิดพลาด: %s" % msg.splitlines()[0])
+                    self.status_var.set("พร้อม")
+                    if win.winfo_exists():
+                        status_lbl.configure(fg=DANGER_FG)
+                        status_var.set(msg.splitlines()[0])
+                        messagebox.showerror(APP_NAME, msg, parent=win)
+                    return
+                self.log("%s %s" % (STATUS_DONE, result["address"]))
+                self.status_var.set(STATUS_DONE)
+                if win.winfo_exists():
+                    status_var.set(STATUS_DONE)
+                    win.after(800, lambda: win.destroy() if win.winfo_exists() else None)
+                self.refresh_devices()
+            self.root.after(0, finish)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def do_wifi_discover(self):
+        """หาเครื่องที่เปิด Wireless debugging ในวงเดียวกัน เจอเครื่องเดียวเชื่อมให้เลย"""
+        if not self.adb.path:
+            messagebox.showinfo(APP_NAME, "ไม่พบ ADB — กดปุ่ม 'ดาวน์โหลด ADB' ก่อน")
+            return
+        if self._disc_win is not None and self._disc_win.winfo_exists():
+            self._disc_win.lift()
+            return
+        win = tk.Toplevel(self.root)
+        win.title("ค้นหาใน WiFi")
+        win.configure(bg=CARD)
+        win.resizable(False, False)
+        self._disc_win = win
+        cancel = threading.Event()
+        status_var = tk.StringVar(value="กำลังค้นหาเครื่องในวง WiFi...")
+        tk.Label(win, textvariable=status_var, font=self.f_h, bg=CARD, fg=BRAND, wraplength=420, justify="left").pack(
+            anchor="w", padx=16, pady=(14, 8))
+        body = tk.Frame(win, bg=CARD)
+        body.pack(fill="x", padx=16)
+
+        def close():
+            cancel.set()
+            if win.winfo_exists():
+                win.destroy()
+
+        ttk.Button(win, text="ปิด", command=close).pack(pady=12)
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.update_idletasks()
+        win.geometry("+%d+%d" % (self.root.winfo_rootx() + 60, self.root.winfo_rooty() + 80))
+
+        def show_targets(targets):
+            status_var.set("พบ %d เครื่อง — กดเชื่อมต่อ" % len(targets))
+            for service in targets:
+                row = tk.Frame(body, bg=CARD)
+                row.pack(fill="x", pady=2)
+                ttk.Label(row, text="%s\n%s" % (service.name, service.address), style="Card.TLabel").pack(side="left")
+
+                def go(service=service):
+                    if cancel.is_set():
+                        return
+                    status_var.set("กำลังเชื่อมต่อ %s ..." % service.address)
+
+                    def work_one():
+                        try:
+                            msg, err = connect_target(self.adb, service), None
+                        except Exception as exc:  # noqa: BLE001
+                            msg, err = None, exc
+
+                        def done_one():
+                            if not win.winfo_exists():
+                                if msg:
+                                    self.log(msg)
+                                    self.refresh_devices()
+                                return
+                            if err:
+                                text = friendly_error(err)
+                                status_var.set(text.splitlines()[0])
+                                messagebox.showerror(APP_NAME, text, parent=win)
+                                return
+                            status_var.set(msg)
+                            self.log(msg)
+                            self.refresh_devices()
+                        self.root.after(0, done_one)
+                    threading.Thread(target=work_one, daemon=True).start()
+
+                ttk.Button(row, text="เชื่อมต่อ", command=go).pack(side="right")
+
+        def work():
+            try:
+                targets = discover_connect_targets(self.adb)
+                err = None
+            except Exception as exc:  # noqa: BLE001
+                targets, err = [], exc
+            message = None
+            if err is None and not targets:
+                err = AdbError("ไม่พบมือถือที่เปิดการแก้ไขข้อบกพร่องแบบไร้สายในวง WiFi นี้\n"
+                               "เปิดบนมือถือ หรือกรอก IP:พอร์ต เอง")
+            if err is None and not cancel.is_set() and len(targets) == 1:
+                try:
+                    message = connect_target(self.adb, targets[0])
+                except Exception as exc:  # noqa: BLE001
+                    err = exc
+
+            def finish():
+                if err:
+                    text = friendly_error(err)
+                    self.log("ผิดพลาด: %s" % text.splitlines()[0])
+                    if win.winfo_exists():
+                        status_var.set(text.splitlines()[0])
+                    return
+                if message:
+                    self.log(message)
+                    self.refresh_devices()
+                    if win.winfo_exists():
+                        status_var.set(message)
+                        win.after(800, lambda: win.destroy() if win.winfo_exists() else None)
+                    return
+                if not win.winfo_exists() or cancel.is_set():
+                    return
+                show_targets(targets)
+            self.root.after(0, finish)
+
+        threading.Thread(target=work, daemon=True).start()
 
     # ------------------------------ สแกน -------------------------------- #
     def do_scan(self):
