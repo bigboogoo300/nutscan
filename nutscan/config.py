@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "NutScan"
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 USER_AGENT = "nutscan/" + APP_VERSION
 
 if getattr(sys, "frozen", False):          # รันจากไฟล์ .exe (PyInstaller) → เก็บข้อมูลข้างไฟล์ .exe
@@ -247,7 +247,6 @@ APPOPS_CHECKED = (
     "ACCESS_RESTRICTED_SETTINGS",
     "GET_USAGE_STATS",
     "USE_FULL_SCREEN_INTENT",
-    "WRITE_SETTINGS",
 )
 
 # คำในชื่อแพ็กเกจที่บ่งว่าเลียนแบบธนาคาร/หน่วยงานไทย (ใช้กับแอปที่ไม่ได้มาจากสโตร์เท่านั้น)

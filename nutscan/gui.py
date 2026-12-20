@@ -233,6 +233,7 @@ class NutScanApp:
         self.official = load_official()
         self.settings = load_settings()
         self.log_actions = actions.ActionLog()
+        self._action_device = None
         self.vt_key = os.environ.get("VT_API_KEY") or self.settings.get("vt_api_key", "")
         self.busy = False
         self._qr_win = None
@@ -787,12 +788,20 @@ class NutScanApp:
     # ------------------------------------------------------------------ #
     def log(self, msg):
         def _do():
-            self.logbox.configure(state="normal")
-            self.logbox.insert("end", time.strftime("%H:%M:%S  ") + str(msg) + "\n")
-            self.logbox.see("end")
-            self.logbox.configure(state="disabled")
-            self.last_log.set(str(msg).splitlines()[0][:120])
-        self.root.after(0, _do)
+            try:
+                if not self.root.winfo_exists():
+                    return
+                self.logbox.configure(state="normal")
+                self.logbox.insert("end", time.strftime("%H:%M:%S  ") + str(msg) + "\n")
+                self.logbox.see("end")
+                self.logbox.configure(state="disabled")
+                self.last_log.set(str(msg).splitlines()[0][:120])
+            except tk.TclError:
+                pass
+        try:
+            self.root.after(0, _do)
+        except tk.TclError:
+            pass
 
     def run_bg(self, work, done=None, busy_text="กำลังทำงาน..."):
         if self.busy:
@@ -810,6 +819,11 @@ class NutScanApp:
                 res, err = None, e
 
             def _finish():
+                try:
+                    if not self.root.winfo_exists():
+                        return
+                except tk.TclError:
+                    return
                 self.busy = False
                 self.status_var.set("พร้อม")
                 self.root.configure(cursor="")
@@ -821,7 +835,10 @@ class NutScanApp:
                 elif done:
                     done(res)
                 self._update_state()
-            self.root.after(0, _finish)
+            try:
+                self.root.after(0, _finish)
+            except tk.TclError:
+                pass
         threading.Thread(target=_thread, daemon=True).start()
 
     def info_window(self, title, text):
@@ -1152,10 +1169,14 @@ class NutScanApp:
                                    0, lambda: (self.progress_var.set(p), self.status_var.set(m))))
 
         def done(res):
-            # เก็บรายการที่ร้านลบ/ปิดไว้ เมื่อสแกนซ้ำเครื่องเดิม (ใช้ในใบผลตรวจ) — ล้างเมื่อเปลี่ยนเครื่อง
-            if not self.result or not actions.same_phone(self.result.device, res.device):
+            # เก็บรายการที่ร้านลบ/ปิดไว้ เมื่อเป็นเครื่องเดิม (รวมเคสที่จับแอปเด้งแล้วลบก่อนกดสแกน) — ล้างเมื่อเปลี่ยนเครื่อง
+            prev_dev = self.result.device if self.result else self._action_device
+            if prev_dev and not actions.same_phone(prev_dev, res.device):
                 self.log_actions = actions.ActionLog()
                 self.reported = False
+            elif not prev_dev:
+                self.reported = False
+            self._action_device = dict(res.device)
             self.result = res
             self.level_filter = None
             d = res.device
@@ -1568,12 +1589,13 @@ class NutScanApp:
         for i, field in enumerate(fields, start=1):
             key, label = field[0], field[1]
             ttk.Label(box, text=label, style="Card.TLabel").grid(row=i, column=0, sticky="e", padx=(0, 10), pady=5)
-            if len(field) > 2:                      # ตัวเลือก: {ค่า: ชื่อที่แสดง}
-                choices[key] = field[2]
-                e = ttk.Combobox(box, width=32, state="readonly", values=list(field[2].values()))
-                e.set(field[2].get((values or {}).get(key, ""), list(field[2].values())[0]))
+            extra = field[2] if len(field) > 2 else None
+            if isinstance(extra, dict):             # ตัวเลือก: {ค่า: ชื่อที่แสดง}
+                choices[key] = extra
+                e = ttk.Combobox(box, width=32, state="readonly", values=list(extra.values()))
+                e.set(extra.get((values or {}).get(key, ""), list(extra.values())[0]))
             else:
-                e = ttk.Entry(box, width=34)
+                e = ttk.Entry(box, width=34, show="*" if extra == "secret" else "")
                 e.insert(0, (values or {}).get(key, ""))
             e.grid(row=i, column=1, pady=5)
             entries[key] = e
@@ -1613,7 +1635,7 @@ class NutScanApp:
 
     def edit_settings(self):
         fields = (("shop", "ชื่อร้าน"), ("branch", "สาขา"), ("phone", "เบอร์ร้าน"), ("technician", "ชื่อช่าง"),
-                  ("vt_api_key", "VirusTotal API Key (ถ้ามี)"), ("theme", "ธีมสี", THEME_NAMES))
+                  ("vt_api_key", "VirusTotal API Key (ถ้ามี)", "secret"), ("theme", "ธีมสี", THEME_NAMES))
         data = self._form("ตั้งค่าร้าน", fields, "บันทึก", self.settings)
         if data is None:
             return
@@ -1701,6 +1723,11 @@ class NutScanApp:
                 return None
             return pkg
 
+        def _record_live_action(action_label, pkg, msg, serial, hwserial=""):
+            self._action_device = {"serial": serial, "hwserial": hwserial}
+            self.log(msg)
+            self.log_actions.add(action_label, pkg, msg)
+
         def do_uninstall():
             pkg = picked_pkg()
             if not pkg:
@@ -1708,15 +1735,24 @@ class NutScanApp:
             if not messagebox.askyesno(APP_NAME, "ถอนการติดตั้ง %s ทันที?" % pkg, parent=w):
                 return
 
-            def fin(m):
-                self.log(m)
-                self.log_actions.add("ถอนการติดตั้ง", pkg, m)
+            def work_un():
+                adb = self.device()
+                hw = adb.prop("ro.serialno")
+                return actions.uninstall_app(adb, pkg), adb.serial or "", hw
+
+            def fin(res):
+                m, ser, hw = res
+                _record_live_action("ถอนการติดตั้ง", pkg, m, ser, hw)
+                if self.result:
+                    self.result.apps = [x for x in self.result.apps if x.package != pkg]
+                    self.fill_tree()
+                    self._show_placeholder()
                 if w.winfo_exists():
                     for iid in tv.get_children():
                         if tv.item(iid, "values")[1] == pkg:
                             tv.delete(iid)
                     messagebox.showinfo(APP_NAME, m, parent=w)
-            self.run_bg(lambda: actions.uninstall_app(self.device(), pkg), fin, "กำลังถอน %s..." % pkg)
+            self.run_bg(work_un, fin, "กำลังถอน %s..." % pkg)
 
         def do_disable():
             pkg = picked_pkg()
@@ -1724,19 +1760,33 @@ class NutScanApp:
                 return
             if not messagebox.askyesno(APP_NAME, "ปิดใช้งาน %s ?" % pkg, parent=w):
                 return
-            self.run_bg(lambda: actions.disable_app(self.device(), pkg),
-                        lambda m: (self.log(m), self.log_actions.add("ปิดใช้งาน", pkg, m),
-                                   messagebox.showinfo(APP_NAME, m, parent=w) if w.winfo_exists() else None),
-                        "กำลังปิดใช้งาน %s..." % pkg)
+
+            def work_dis():
+                adb = self.device()
+                return actions.disable_app(adb, pkg), adb.serial or "", adb.prop("ro.serialno")
+
+            def fin_dis(res):
+                m, ser, hw = res
+                _record_live_action("ปิดใช้งาน", pkg, m, ser, hw)
+                if w.winfo_exists():
+                    messagebox.showinfo(APP_NAME, m, parent=w)
+            self.run_bg(work_dis, fin_dis, "กำลังปิดใช้งาน %s..." % pkg)
 
         def do_pull():
             pkg = picked_pkg()
             if not pkg:
                 return
-            self.run_bg(lambda: actions.pull_evidence(self.device(), pkg),
-                        lambda m: (self.log(m), self.log_actions.add("ดึง APK เป็นหลักฐาน", pkg, m),
-                                   messagebox.showinfo(APP_NAME, m, parent=w) if w.winfo_exists() else None),
-                        "กำลังดึง APK หลักฐาน...")
+
+            def work_pull():
+                adb = self.device()
+                return actions.pull_evidence(adb, pkg), adb.serial or "", adb.prop("ro.serialno")
+
+            def fin_pull(res):
+                m, ser, hw = res
+                _record_live_action("ดึง APK เป็นหลักฐาน", pkg, m, ser, hw)
+                if w.winfo_exists():
+                    messagebox.showinfo(APP_NAME, m, parent=w)
+            self.run_bg(work_pull, fin_pull, "กำลังดึง APK หลักฐาน...")
 
         def do_recapture():
             self.run_bg(lambda: popups.capture_live_culprit(self.device()),
@@ -1987,6 +2037,8 @@ class NutScanApp:
             self.log(m)
             self.device_cb.set("")
             self.result, self.reported, self.level_filter = None, False, None
+            self._action_device = None
+            self.log_actions = actions.ActionLog()
             self.fill_tree()
             self._set_text(self.flagbox, [("ยังไม่ได้สแกน", "info")])
             self._show_placeholder()

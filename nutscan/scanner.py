@@ -847,10 +847,11 @@ def device_flags(adb, device, has_baseline, extra_system, failures=None, system_
         flags.append(DeviceFlag("info", "Samsung: เปิด Auto Blocker คืนหลังตรวจเสร็จ"))
     # ตรวจสแปมแจ้งเตือนจากเบราว์เซอร์ (Chrome / Samsung Internet) และไฟล์ .apk ค้างใน Download
     try:
+        from .popups import parse_browser_notifications
         notif_dump = adb.shell("dumpsys notification --noredact", timeout=20)
-        web_spam = re.findall(r"pkg=(com\.android\.chrome|com\.sec\.android\.app\.sbrowser|com\.brave\.browser).*?(?:sites|webapk|http)", notif_dump, re.I)
-        if web_spam:
-            flags.append(DeviceFlag("warn", "พบแจ้งเตือนจากเว็บไซต์ในเบราว์เซอร์ (%d รายการ) — หากมีโฆษณา/เว็บพนันเด้ง ให้กด 'ล้างสแปมเบราว์เซอร์' ในเมนูเพิ่มเติม" % len(web_spam)))
+        spam_count = parse_browser_notifications(notif_dump)
+        if spam_count:
+            flags.append(DeviceFlag("warn", "พบแจ้งเตือนจากเว็บไซต์ในเบราว์เซอร์ (%d รายการ) — หากมีโฆษณา/เว็บพนันเด้ง ให้กด 'ล้างสแปมเบราว์เซอร์' ในเมนูเพิ่มเติม" % spam_count))
     except AdbError:
         pass
     try:

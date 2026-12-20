@@ -1,7 +1,7 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(2, 3, 0, 0),
-    prodvers=(2, 3, 0, 0),
+    filevers=(2, 3, 1, 0),
+    prodvers=(2, 3, 1, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -16,12 +16,12 @@ VSVersionInfo(
         [
           StringStruct(u'CompanyName', u'NutScan'),
           StringStruct(u'FileDescription', u'NutScan Antivirus — Android Malware & Adware Catcher'),
-          StringStruct(u'FileVersion', u'2.3.0.0'),
+          StringStruct(u'FileVersion', u'2.3.1.0'),
           StringStruct(u'InternalName', u'NutScan'),
           StringStruct(u'LegalCopyright', u'Copyright (C) 2026 NutScan'),
           StringStruct(u'OriginalFilename', u'NutScan.exe'),
           StringStruct(u'ProductName', u'NutScan Antivirus'),
-          StringStruct(u'ProductVersion', u'2.3.0'),
+          StringStruct(u'ProductVersion', u'2.3.1'),
         ]
       )
     ]),

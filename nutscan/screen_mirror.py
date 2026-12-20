@@ -515,7 +515,20 @@ class LiveScreenPane:
         tk.Label(self.body, textvariable=self.status_var, bg=self.bg, fg=self.muted, anchor="w",
                  justify="left", wraplength=box_w + 24).pack(fill="x", padx=6, pady=(0, 6))
         self.show_placeholder()
+        self.frame.bind("<Destroy>", self._on_destroy, add="+")
         self._pump()
+
+    def _on_destroy(self, event=None):
+        if event is None or event.widget is self.frame:
+            self._alive = False
+            pump = self._pump_id
+            self._pump_id = None
+            if pump is not None:
+                try:
+                    self.frame.after_cancel(pump)
+                except self._tk.TclError:
+                    pass
+            self.session.stop()
 
     def pack(self, **kwargs):
         self.frame.pack(**kwargs)
@@ -543,6 +556,13 @@ class LiveScreenPane:
 
     def _pump(self):
         if not self._alive:
+            return
+        try:
+            if not self.frame.winfo_exists():
+                self._alive = False
+                return
+        except self._tk.TclError:
+            self._alive = False
             return
         drained = 0
         while drained < 8:

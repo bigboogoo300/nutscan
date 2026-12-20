@@ -26,11 +26,11 @@ if not defined PY (
   exit /b 1
 )
 
-rem ---- 2) ติดตั้ง PyInstaller และสร้างโปรแกรม ----
-echo [1/3] ติดตั้ง PyInstaller ...
-%PY% -m pip install --quiet --upgrade pyinstaller || goto :err
+rem ---- 2) ติดตั้ง PyInstaller + Pillow และสร้างโปรแกรมจาก NutScan.spec ----
+echo [1/3] ติดตั้ง PyInstaller และ Pillow ...
+%PY% -m pip install --quiet --upgrade pyinstaller pillow || goto :err
 echo [2/3] กำลังสร้าง NutScan.exe (1-3 นาที) ...
-%PY% -m PyInstaller --noconfirm --clean --onedir --windowed --name NutScan run_nutscan.py >build.log 2>&1 || goto :err
+%PY% -m PyInstaller --noconfirm --clean NutScan.spec >build.log 2>&1 || goto :err
 
 rem ---- 3) ติดตั้งไว้ที่ %USERPROFILE%\NutScan (ข้อมูลร้านในโฟลเดอร์ data ไม่ถูกลบเมื่ออัปเดต) ----
 set "DEST=%USERPROFILE%\NutScan"

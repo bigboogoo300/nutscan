@@ -30,12 +30,32 @@ class FakeAdb:
 
 class TestNutScanV23(unittest.TestCase):
     def test_config_assets_and_offline_ioc(self):
-        self.assertEqual(config.APP_VERSION, "2.3.0")
+        self.assertEqual(config.APP_VERSION, "2.3.1")
+        self.assertNotIn("WRITE_SETTINGS", config.APPOPS_CHECKED)
         self.assertTrue(config.ICON_ICO.is_file())
         self.assertTrue(config.ICON_PNG.is_file())
         self.assertTrue(config.IOC_SEED.is_file())
+        repo_root = Path(__file__).resolve().parent.parent
+        self.assertTrue((repo_root / "NutScan.spec").is_file())
+        keep_file = repo_root / "launcher" / "stdlib_keep.txt"
+        if keep_file.is_file():
+            self.assertIn("queue", keep_file.read_text(encoding="utf-8").splitlines())
         db = ioc.load_ioc(auto_download=False, log=lambda *_: None)
         self.assertGreater(len(db), 100)
+
+    def test_multiline_browser_notification_spam_parser(self):
+        """dumpsys notification จริงแบ่ง NotificationRecord หลายบรรทัด — ต้องจับสแปม Chrome/Samsung Internet ได้"""
+        dump = """
+    NotificationRecord(0x111: pkg=com.android.chrome user=UserHandle{0} id=1 tag=p#https://slot888.bad#1):
+      uid=10105 userId=0
+      mChannel=NotificationChannel{mId='sites_slot888', mName=slot888.bad}
+    NotificationRecord(0x222: pkg=com.sec.android.app.sbrowser user=UserHandle{0} id=2):
+      uid=10120 userId=0
+      mChannel=NotificationChannel{mId='sites', mName=Websites}
+    NotificationRecord(0x333: pkg=jp.naver.line.android user=UserHandle{0} id=3):
+      mChannel=NotificationChannel{mId='chat'}
+"""
+        self.assertEqual(popups.parse_browser_notifications(dump), 2)
 
     def test_samsung_real_scan_no_false_positives(self):
         """แอปแท้ Samsung ที่อัปเดตผ่าน updatecenter / omcagent และ Facebook จาก com.facebook.system ต้องไม่โดนแจ้งเป็นเสี่ยงสูง"""

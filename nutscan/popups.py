@@ -191,13 +191,26 @@ def parse_usage_events(text):
     return out
 
 
+_BROWSER_NOTIF_PKG = re.compile(
+    r"\bpkg=(com\.android\.chrome|com\.sec\.android\.app\.sbrowser|com\.brave\.browser|"
+    r"com\.opera\.browser|com\.microsoft\.emmx)\b",
+    re.I,
+)
+_WEB_PUSH_HINT = re.compile(r"(?:sites|webapk|p#https?://|origin=https?://|https?://)", re.I)
+
+
 def parse_browser_notifications(text):
-    """ตรวจว่ามีแจ้งเตือนจากเว็บไซต์ค้างอยู่ใน Chrome / Samsung Internet หรือไม่"""
-    hits = re.findall(
-        r"pkg=(com\.android\.chrome|com\.sec\.android\.app\.sbrowser|com\.brave\.browser).*?(?:sites|webapk|http)",
-        text or "", re.I,
-    )
-    return len(hits)
+    """ตรวจแจ้งเตือนจากเว็บไซต์ในเบราว์เซอร์ รองรับทั้งรูปแบบบรรทัดเดียวและหลายบรรทัดต่อ NotificationRecord"""
+    raw = text or ""
+    blocks = re.split(r"(?m)^\s*NotificationRecord\(", raw)
+    if len(blocks) > 1:
+        count = 0
+        for blk in blocks[1:]:
+            if _BROWSER_NOTIF_PKG.search(blk) and _WEB_PUSH_HINT.search(blk):
+                count += 1
+        return count
+    # fallback กรณีผลลัพธ์เป็นรูปแบบย่อบรรทัดเดียว
+    return sum(1 for line in raw.splitlines() if _BROWSER_NOTIF_PKG.search(line) and _WEB_PUSH_HINT.search(line))
 
 
 def default_launcher(adb):

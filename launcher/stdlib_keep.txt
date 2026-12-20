@@ -3,6 +3,7 @@
 _collections_abc
 _compression
 _pyio
+_queue
 _sitebuiltins
 _strptime
 _weakrefset
@@ -52,6 +53,7 @@ pathlib
 pkgutil
 platform
 posixpath
+queue
 quopri
 random
 re

@@ -39,9 +39,10 @@ rm -rf "$APP/runtime/tcl/tk8.6/demos" "$APP/runtime/tcl/tk8.6/images"
 
 echo "[3/5] คัดลอกโค้ด NutScan"
 mkdir -p "$APP/app"
-cp -r "$ROOT/nutscan" "$ROOT/run_nutscan.py" "$APP/app/"
+cp -r "$ROOT/nutscan" "$ROOT/run_nutscan.py" "$ROOT/assets" "$APP/app/"
 find "$APP" -name __pycache__ -type d -prune -exec rm -rf {} +
 cp "$ROOT/README.md" "$APP/README.md"
+[ -f "$ROOT/วิธีใช้งาน.txt" ] && cp "$ROOT/วิธีใช้งาน.txt" "$APP/วิธีใช้งาน.txt"
 
 echo "[3b] ตัดส่วนของ Python ที่โปรแกรมไม่ได้ใช้ (ตรวจด้วยการรันทุกฟีเจอร์แล้วบันทึกโมดูลที่โหลด)"
 R="$APP/runtime"

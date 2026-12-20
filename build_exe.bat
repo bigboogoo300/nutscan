@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title สร้างไฟล์ EXE และตัวติดตั้ง - NutScan v2.3.0
+title สร้างไฟล์ EXE และตัวติดตั้ง - NutScan v2.3.1
 cd /d "%~dp0"
 
 set "PYEXE="
@@ -34,5 +34,5 @@ if defined ISCC ( "%ISCC%" installer.iss ) else echo     ข้าม - ไม�
 echo.
 echo เสร็จเรียบร้อย:
 echo   - พกพา     : dist\NutScan\NutScan.exe
-echo   - ตัวติดตั้ง : installer_out\NutScan-Setup-v2.3.0.exe
+echo   - ตัวติดตั้ง : installer_out\NutScan-Setup-v2.3.1.exe
 pause

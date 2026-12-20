@@ -4,6 +4,7 @@
 import hashlib
 import json
 import re
+import shlex
 import urllib.error
 import urllib.request
 from datetime import datetime
@@ -487,7 +488,7 @@ def virustotal_check(adb, pkg, api_key):
     paths = adb.apk_paths(pkg)
     if not paths:
         raise AdbError("หาไฟล์ APK ไม่เจอ")
-    out = adb.shell("sha256sum %s" % paths[0])
+    out = adb.shell("sha256sum %s" % shlex.quote(paths[0]))
     m = re.match(r"^([0-9a-fA-F]{64})", out.strip())
     if not m:
         raise AdbError("คำนวณ hash ไม่ได้: " + out.strip())
