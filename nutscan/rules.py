@@ -32,26 +32,32 @@ CATEGORY_RULES = [
     ("fakesys", ("systembackup", "system.backup", "systemupdate", "system.update", "batterysaver",
                  "battery.saver", "superclean"),
      3, False, "ชื่อเลียนแบบแอประบบ (Backup/Update/ประหยัดแบต) — แอปจริงของระบบไม่ได้ลงจากนอกสโตร์"),
-    ("reward", ("luckywheel", "spinwheel", "cashreward", "rewardvideo", "earnmoney", "playandearn", "realmoney"),
-     3, False, "เกมแจกเงิน/ดูคลิปรับรางวัล — มักเด้งหน้าต่างหลอกให้กดโฆษณา"),
+    ("reward", ("luckywheel", "spinwheel", "cashreward", "rewardvideo", "earnmoney", "playandearn", "realmoney",
+                "scratchwin", "winmoney", "stepcash", "walkearn"),
+     3, True, "เกมแจกเงิน/ดูคลิปรับรางวัล — มักยิงโฆษณาเต็มจอและหลอกให้กดลิงก์"),
+    ("gambling", ("pgslot", "ufabet", "baccarat", "slotxo", "jokerslot", "thailotto", "huay", "sagaming", "g2gbet"),
+     3, False, "แอปเว็บพนัน/สล็อต/หวยที่ติดตั้งนอกสโตร์ — เสี่ยงแฝงโทรจันดูดเงินหรือยิงโฆษณา"),
     ("fleece", ("gokeyboard", "jb.gosms", "facelab", "pixomatic", "toonapp", "dazzcam", "scanguru", "astroline",
                 "palmistry"),
      2, False, "กลุ่มเสี่ยงแอบหักเงินสมาชิก (Fleeceware) — ให้ลูกค้าตรวจรายการสมัครใช้บริการใน Play Store"),
     ("scanedit", ("pdfscanner", "docscanner", "documentscanner", "photoeditor", "beautyfilter", "beautycamera",
-                  "barcode"),
-     2, False, "แอปสแกนเอกสาร/แต่งภาพ — กลุ่มที่พบ HiddenAds บ่อย"),
-    ("generic", ("cleaner", "booster", "vpn", "callrecorder", "qrscan"),
-     2, False, "ประเภทแอปที่พบมัลแวร์แฝงบ่อย (ล้างเครื่อง/VPN ฟรี/อัดเสียงโทร/สแกน QR)"),
+                  "barcode", "wallpaper", "ringtone", "horoscope", "tarot", "launcher"),
+     2, False, "แอปแต่งภาพ/สแกน/วอลเปเปอร์/ลอนเชอร์ — กลุ่มที่พบแอดแวร์เด้งโฆษณาบ่อย"),
+    ("generic", ("cleaner", "booster", "junkclean", "ramboost", "cpucooler", "batterysaver", "antivirus",
+                 "securitymaster", "applock", "vpn", "callrecorder", "qrscan", "flashlight", "torch"),
+     2, False, "ประเภทแอปที่พบแอดแวร์เด้งโฆษณา/มัลแวร์แฝงบ่อย (ล้างเครื่อง/เพิ่มความเร็ว/ไฟฉาย/VPN ฟรี)"),
     ("loan", ("loan", "fastcash", "cashnow", "speedycash"),
      2, False, "แอปเงินกู้ — ให้ลูกค้าเช็กใบอนุญาตที่เว็บ ธปท. (bot.or.th) ก่อนใช้"),
 ]
 
-# แอปเครื่องมือง่ายๆ ที่ไม่ควรต้องใช้สิทธิ์ควบคุมเครื่อง
+# แอปเครื่องมือง่ายๆ ที่ไม่ควรต้องใช้สิทธิ์ควบคุมเครื่องหรือเด้งทับหน้าจอ
 SIMPLE_TOOL_WORDS = ("flashlight", "torch", "calculator", "qrcode", "qrscan", "barcode", "scanner", "photoeditor",
                      "beauty", "documentreader", "docreader", "filemanager", "filereader", "pdfreader", "cleaner",
                      "pdfviewer", "pdfeditor", "fileexplorer", "documentviewer", "qrreader", "filerecovery",
                      "datarecovery", "phonecleaner", "junkcleaner", "powerdoctor", "fullclean", "quickclean",
-                     "keepclean")
+                     "keepclean", "booster", "ramboost", "cpucooler", "batterysaver", "batterydoctor",
+                     "wallpaper", "ringtone", "horoscope", "tarot", "pedometer", "stepcounter", "weather",
+                     "applock", "antivirus", "superclean", "fastclean", "maxclean", "speedclean")
 
 # ขึ้นต้นเหมือนแอประบบ — ถ้าลงนอกสโตร์ น่าจะปลอม
 SYSTEM_PREFIXES = ("com.android.", "com.google.android.", "com.samsung.android.", "android.")

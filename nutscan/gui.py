@@ -8,20 +8,22 @@ import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
 from pathlib import Path
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from . import actions, appkind, families, popups, reported_apps
+from . import actions, apkinfo, appkind, families, popups, reported_apps
 from .adb import Adb, AdbError, download_platform_tools
 from .qrcode import encode as encode_qr, new_pairing_credentials, pairing_payload
 from .wifi_adb import (STATUS_DONE, STATUS_WAIT, PairingCancelled, connect_target, discover_connect_targets,
                        normalize_endpoint, run_qr_pairing)
-from .config import (APP_NAME, APP_VERSION, IS_WINDOWS, LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER,
-                     LEVEL_SUSPECT)
+from .config import (APP_NAME, APP_VERSION, DATA_DIR, EVIDENCE_DIR, HOME_DIR, ICON_ICO, ICON_PNG, IS_WINDOWS,
+                     LEVEL_DANGER, LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER, LEVEL_SUSPECT, REPORT_DIR)
 from .errors import friendly_error
 from .ioc import load_ioc, update_ioc
 from .reference import load_official, load_settings, record_baseline, record_official, save_settings
 from .report import export_customer, export_technician
 from .scanner import deep_check
+from .screen_mirror import (EMBED_VIEW_H, EMBED_VIEW_W, LiveScreenPane, MIRROR_COL_HIDDEN, MIRROR_COL_W,
+                            selected_ready_serial)
 
 # --------------------------------------------------------------------------- #
 #  สีและตัวอักษร
@@ -231,22 +233,29 @@ class NutScanApp:
         self.official = load_official()
         self.settings = load_settings()
         self.log_actions = actions.ActionLog()
-        self.vt_key = os.environ.get("VT_API_KEY", "")
+        self.vt_key = os.environ.get("VT_API_KEY") or self.settings.get("vt_api_key", "")
         self.busy = False
         self._qr_win = None
         self._qr_phase = ""
         self._qr_status_var = None
         self._qr_cancel = None
         self._disc_win = None
+        self.screen = None
         self.level_filter = None
+        self._sort_col = None
+        self._sort_desc = False
+        self._icon_photo = None
+        self._logo_photo = None
         self.reported = False
         self.app_buttons = []
         self.result_buttons = []
+        self._apply_icon(root)
         self._setup_style()
         self._build()
         self.log("%s %s — คัดกรองเบื้องต้น ผลไม่เจอไม่ได้แปลว่าปลอดภัย 100%%" % (APP_NAME, APP_VERSION))
         self.log("แอปทางการที่บันทึกไว้: %d แอป" % len(self.official))
         self._update_state()
+        root.protocol("WM_DELETE_WINDOW", self._on_close)
         if self.adb.path:
             root.after(300, self.refresh_devices)
         else:
@@ -365,9 +374,9 @@ class NutScanApp:
         r = self.root
         r.title("%s %s — ตรวจแอปดูดเงิน/มัลแวร์บนมือถือ Android" % (APP_NAME, APP_VERSION))
         sw, sh = r.winfo_screenwidth(), r.winfo_screenheight()
-        w, h = min(1320, sw - 40), min(820, sh - 80)
-        r.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 3)))
-        r.minsize(min(1080, sw - 40), min(640, sh - 80))
+        w, h = min(1220, sw - 24), min(740, sh - 48)
+        r.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 5)))
+        r.minsize(min(1020, sw - 16), min(620, sh - 32))
         if IS_WINDOWS and sw <= 1600:
             try:
                 r.state("zoomed")   # จอร้านส่วนใหญ่ 1366×768 — เปิดเต็มจอให้เลย
@@ -379,33 +388,66 @@ class NutScanApp:
         self._build_steps()
         self._build_footer()
         body = ttk.Frame(r)
-        body.pack(fill="both", expand=True, padx=12, pady=(4, 6))
-        left = ttk.Frame(body, width=330)
+        body.pack(fill="both", expand=True, padx=10, pady=(4, 6))
+        self.mirror_col = ttk.Frame(body, width=MIRROR_COL_W)
+        self.mirror_col.pack(side="right", fill="y")
+        self.mirror_col.pack_propagate(False)
+        left = ttk.Frame(body, width=300)
         left.pack(side="left", fill="y")
         left.pack_propagate(False)
-        right = ttk.Frame(body)
-        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+        center = ttk.Frame(body)
+        center.pack(side="left", fill="both", expand=True, padx=(10, 8))
         self._build_left(left)
-        self._build_right(right)
+        self._build_right(center)
+        self.screen = LiveScreenPane(
+            self.mirror_col,
+            colors={"bg": BG, "card": CARD, "ink": INK, "muted": MUTED, "bezel": LOG_BG, "bezel_fg": HEADER_TEXT},
+            view_box=(EMBED_VIEW_W, EMBED_VIEW_H), compact=True,
+            on_visibility=self._mirror_visibility, on_resume=self._sync_mirror)
+        self.screen.pack(fill="both", expand=True)
+        self.screen.session.yield_for_adb = lambda: self.busy
         r.bind("<F5>", lambda e: self.do_scan())
+        r.bind("<F6>", lambda e: self.act_live_culprit())
+        r.bind("<Control-f>", lambda e: (self.search_entry.focus_set(), self.search_entry.select_range(0, "end")))
+        r.bind("<Control-F>", lambda e: (self.search_entry.focus_set(), self.search_entry.select_range(0, "end")))
+        r.bind("<Control-r>", lambda e: self.refresh_devices())
+        r.bind("<Control-R>", lambda e: self.refresh_devices())
 
     def _build_header(self):
         h = tk.Frame(self.root, bg=HEADER_BG, height=56)
         h.pack(fill="x")
         logo = tk.Canvas(h, width=40, height=40, bg=HEADER_BG, highlightthickness=0)
         logo.pack(side="left", padx=(16, 10), pady=8)
-        logo.create_rectangle(2, 2, 38, 38, fill=LOGO_BG, outline=LOGO_BG)
-        logo.create_text(20, 21, text="N", fill=LOGO_FG, font=(self.f_title[0], 20, "bold"))
+        logo_drawn = False
+        if ICON_PNG.is_file():
+            try:
+                from PIL import Image, ImageTk
+                im = Image.open(ICON_PNG).resize((38, 38), Image.Resampling.LANCZOS)
+                self._logo_photo = ImageTk.PhotoImage(im)
+                logo.create_image(20, 20, image=self._logo_photo)
+                logo_drawn = True
+            except Exception:  # noqa: BLE001
+                pass
+        if not logo_drawn:
+            logo.create_rectangle(2, 2, 38, 38, fill=LOGO_BG, outline=LOGO_BG)
+            logo.create_text(20, 21, text="N", fill=LOGO_FG, font=(self.f_title[0], 20, "bold"))
         titles = tk.Frame(h, bg=HEADER_BG)
         titles.pack(side="left")
-        tk.Label(titles, text="NutScan", font=self.f_title, bg=HEADER_BG, fg=HEADER_TEXT).pack(anchor="w")
-        tk.Label(titles, text="ตรวจแอปดูดเงินและมัลแวร์บนมือถือ Android", font=self.f_small, bg=HEADER_BG,
+        trow = tk.Frame(titles, bg=HEADER_BG)
+        trow.pack(anchor="w")
+        tk.Label(trow, text="NutScan", font=self.f_title, bg=HEADER_BG, fg=HEADER_TEXT).pack(side="left")
+        tk.Label(trow, text=" v%s " % APP_VERSION, font=self.f_small, bg=HEADER_BTN, fg=HEADER_SUB,
+                 padx=4, pady=1).pack(side="left", padx=(8, 0), pady=(4, 0))
+        tk.Label(titles, text="ตรวจแอปดูดเงินและแอดแวร์เด้งบนมือถือ Android", font=self.f_small, bg=HEADER_BG,
                  fg=HEADER_SUB).pack(anchor="w")
         self._btn(h, "ตั้งค่าร้าน", self.edit_settings, "Header.TButton", side="right", padx=(4, 16))
         self._btn(h, "ขั้นตอนช่าง", lambda: self.info_window("ขั้นตอนช่าง", STEPS_HELP), "Header.TButton",
                   side="right", padx=4)
         self._btn(h, "📚 ตระกูลมัลแวร์", self.families_window, "Header.TButton",
                   tip="ค้นข้อมูลตระกูลมัลแวร์ 48 ตระกูล และชื่อแอปบังหน้าที่ถูกรายงาน 41 ชื่อ", side="right", padx=4)
+        self._btn(h, "📦 ตรวจไฟล์ APK", self.act_inspect_apk, "Header.TButton",
+                  tip="วิเคราะห์ไฟล์ .apk ในเครื่องคอม (ลายเซ็น v1/v2/v3, test key, ไลบรารี hook, VirusTotal)",
+                  side="right", padx=4)
         self.shop_label = tk.Label(h, text="", font=self.f_base, bg=HEADER_BG, fg=HEADER_TEXT)
         self.shop_label.pack(side="right", padx=12)
         self._refresh_shop_label()
@@ -480,9 +522,14 @@ class NutScanApp:
                              style="Card.TCheckbutton")
         cb.pack(anchor="w", pady=(6, 0))
         ToolTip(cb, "ดึงไฟล์แอปที่น่าสงสัยมาตรวจลายเซ็นและไลบรารี hook — แนะนำให้เปิดไว้", self.f_small)
-        self.popup_btn = self._btn(c, "🔔 หาแอปที่เด้งโฆษณาเอง", self.act_popups, "Soft.TButton", kind="result",
-                                   tip="เฝ้าดูหน้าจอ 1–5 นาทีขณะไม่มีใครแตะมือถือ เพื่อจับแอปที่เด้งขึ้นมาเอง",
-                                   fill="x", pady=(6, 0))
+        self.live_btn = self._btn(
+            c, "🎯 จับแอปที่เด้งบนจอตอนนี้", self.act_live_culprit, "Danger.TButton",
+            tip="พอโฆษณาเด้งบนจอมือถือ กดปุ่มนี้ทันที (F6) — จับได้ทั้งตัวที่แสดงอยู่, Overlay และตัวการใน Logcat ที่แอบสั่งเปิด Chrome แล้วหนี!",
+            fill="x", pady=(6, 0),
+        )
+        self.popup_btn = self._btn(c, "🔔 เฝ้าจับโฆษณาเด้ง (ตั้งเวลา)", self.act_popups, "Soft.TButton", kind="result",
+                                   tip="เฝ้าดูหน้าจอ 1–5 นาทีขณะไม่มีใครแตะมือถือ (ตรวจทุก 1 วินาที + Logcat + ประวัติระบบ)",
+                                   fill="x", pady=(4, 0))
         ttk.Progressbar(c, variable=self.progress_var, maximum=100, style="Brand.Horizontal.TProgressbar").pack(
             fill="x", pady=(6, 2))
         ttk.Label(c, textvariable=self.status_var, style="Muted.TLabel", wraplength=290).pack(anchor="w")
@@ -520,6 +567,7 @@ class NutScanApp:
         self.search_var = tk.StringVar()
         se = ttk.Entry(tb, textvariable=self.search_var, width=28)
         se.pack(side="left", padx=(6, 12))
+        self.search_entry = se
         self.search_var.trace_add("write", lambda *_: self.fill_tree())
         self.only_risky = tk.BooleanVar(value=True)
         ttk.Checkbutton(tb, text="แสดงเฉพาะแอปที่น่าสงสัย", variable=self.only_risky,
@@ -534,11 +582,12 @@ class NutScanApp:
         pane = ttk.PanedWindow(right, orient="horizontal")
         pane.pack(fill="both", expand=True)
         tf = tk.Frame(pane, bg=CARD, highlightthickness=1, highlightbackground=LINE)
-        cols = ("ระดับ", "คะแนน", "แอป", "ประเภท", "ติดตั้งจาก", "เหตุผลหลัก")
+        cols = ("ระดับ", "คะแนน", "แอป", "ประเภท", "ติดตั้งเมื่อ", "ติดตั้งจาก", "เหตุผลหลัก")
+        self._tree_cols = cols
         self.tree = ttk.Treeview(tf, columns=cols, show="headings", selectmode="browse")
-        for c, w, anchor in zip(cols, (80, 64, 220, 120, 130, 290), ("w", "center", "w", "w", "w", "w")):
-            self.tree.heading(c, text=c, anchor=anchor)
-            self.tree.column(c, width=w, minwidth=50, anchor=anchor, stretch=(c in ("แอป", "เหตุผลหลัก")))
+        for c, w, anchor in zip(cols, (76, 56, 200, 110, 118, 120, 260), ("w", "center", "w", "w", "w", "w", "w")):
+            self.tree.heading(c, text=c, anchor=anchor, command=lambda col=c: self._sort_by(col))
+            self.tree.column(c, width=w, minwidth=48, anchor=anchor, stretch=(c in ("แอป", "เหตุผลหลัก")))
         for level, (fg, _soft, row) in LEVEL_STYLE.items():
             self.tree.tag_configure(level, background=row, foreground=fg if level != LEVEL_OK else INK)
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
@@ -562,6 +611,7 @@ class NutScanApp:
         pane.add(df, weight=2)
         self.tree.bind("<<TreeviewSelect>>", lambda e: (self.show_detail(), self._update_state()))
         self.tree.bind("<Double-1>", lambda e: self._search_app())
+        self.tree.bind("<Button-3>", self._tree_popup)
         self._show_placeholder()
 
     def _build_actions(self, right):
@@ -575,7 +625,10 @@ class NutScanApp:
         more = ttk.Menubutton(g1, text="เพิ่มเติม")
         more.pack(side="right")        # จองที่ให้เมนูก่อน ปุ่มอื่นจะไม่ดันจนหาย
         m = tk.Menu(more, tearoff=False, font=self.f_base)
-        m.add_command(label="🔔 หาแอปที่เด้งโฆษณาเอง", command=self.act_popups)
+        m.add_command(label="🎯 จับแอปที่เด้งบนจอตอนนี้ (F6)", command=self.act_live_culprit)
+        m.add_command(label="🔔 เฝ้าจับโฆษณาเด้ง (ตั้งเวลา)", command=self.act_popups)
+        m.add_command(label="🌐 ล้างสแปมแจ้งเตือน Chrome / เบราว์เซอร์",
+                      command=lambda: self.device_action(actions.open_browser_notification_settings))
         m.add_command(label="⛔ แอปที่ปิดใช้งานอยู่ / เปิดคืน", command=self.disabled_window)
         m.add_separator()
         m.add_command(label="■ หยุดแอป", command=lambda: self.app_action(actions.force_stop, "หยุดแอป"))
@@ -588,10 +641,17 @@ class NutScanApp:
         m.add_command(label="♿ เปิดหน้า Accessibility บนมือถือ",
                       command=lambda: self.device_action(actions.open_accessibility_settings))
         m.add_separator()
+        m.add_command(label="📦 ตรวจไฟล์ APK ในเครื่องคอม", command=self.act_inspect_apk)
+        m.add_command(label="🔄 รีสตาร์ต ADB (เมื่อเชื่อมต่อค้าง)", command=self.act_restart_adb)
+        m.add_separator()
         m.add_command(label="⭐ บันทึกเป็นแอปทางการ (จากเครื่องสะอาด)", command=self.act_record_official)
         m.add_command(label="📋 บันทึกแอประบบของรุ่นนี้ (จากเครื่องสะอาด)", command=self.act_record_baseline)
         m.add_separator()
+        m.add_command(label="📂 เปิดโฟลเดอร์รายงาน (reports)", command=lambda: self._open_folder(REPORT_DIR))
+        m.add_command(label="📂 เปิดโฟลเดอร์หลักฐาน (evidence)", command=lambda: self._open_folder(EVIDENCE_DIR))
         m.add_command(label="🔄 อัปเดตฐานข้อมูลแอปแอบติดตาม", command=self.do_update_ioc)
+        m.add_separator()
+        m.add_command(label="ℹ เกี่ยวกับ NutScan", command=self.about_window)
         more["menu"] = m
         self.more_menu = m
         ttk.Label(g1, text="แอปที่เลือก", style="Muted.TLabel").pack(side="left", padx=(0, 8))
@@ -709,6 +769,8 @@ class NutScanApp:
         for b in self.result_buttons:
             b.state(["!disabled"] if has_result and not self.busy else ["disabled"])
         self.scan_btn.state(["disabled"] if self.busy else ["!disabled"])
+        if getattr(self, "live_btn", None) is not None:
+            self.live_btn.state(["!disabled"] if (has_device and not self.busy) else ["disabled"])
         step = 0 if not has_device else (1 if not has_result else (3 if self.reported else 2))
         hints = ("เชื่อมต่อมือถือ แล้วกด รีเฟรช", "กด เริ่มสแกน", "เลือกแอปสีแดง/ส้ม แล้วจัดการ",
                  "กด จบงาน ก่อนคืนเครื่อง")
@@ -720,6 +782,7 @@ class NutScanApp:
                 lbl.configure(bg=BRAND, fg=ACCENT_FG, text="  %d  %s  " % (i + 1, STEPS[i]))
             else:
                 lbl.configure(bg=STEP_OFF, fg=STEP_OFF_FG, text="  %d  %s  " % (i + 1, STEPS[i]))
+        self._sync_mirror()
 
     # ------------------------------------------------------------------ #
     def log(self, msg):
@@ -764,6 +827,7 @@ class NutScanApp:
     def info_window(self, title, text):
         w = tk.Toplevel(self.root)
         w.title(title)
+        self._apply_icon(w)
         w.configure(bg=CARD)
         t = tk.Text(w, wrap="word", width=78, height=30, padx=16, pady=14, font=self.f_base, bd=0, bg=CARD, fg=INK,
                     spacing1=2, spacing3=2)
@@ -840,6 +904,29 @@ class NutScanApp:
             self.conn_addr.focus_set()
         self.run_bg(lambda: self.adb.pair(addr, code), done, "กำลังจับคู่...")
 
+    def _on_close(self):
+        screen = getattr(self, "screen", None)
+        if screen is not None:
+            screen.close()
+        self.root.destroy()
+
+    def _mirror_visibility(self, shown):
+        if getattr(self, "mirror_col", None) is not None:
+            self.mirror_col.configure(width=MIRROR_COL_W if shown else MIRROR_COL_HIDDEN)
+
+    def _sync_mirror(self):
+        """เริ่มภาพสดทันทีเมื่อมีมือถือที่อนุญาตแล้ว และหยุดเมื่อหลุดหรือยังไม่ได้เลือก"""
+        screen = getattr(self, "screen", None)
+        if screen is None:
+            return
+        if not self.adb.path:
+            screen.follow_device(None, "")
+            return
+        serial = selected_ready_serial(self.device_var.get())
+        if serial:
+            self.adb.serial = serial
+        screen.follow_device(self.adb, serial, self.device_var.get().strip())
+
     def do_connect(self):
         addr = normalize_endpoint(self.conn_addr.get())
         if not addr:
@@ -860,6 +947,7 @@ class NutScanApp:
         matrix = encode_qr(pairing_payload(service, password)).matrix()
         win = tk.Toplevel(self.root)
         win.title("จับคู่ด้วย QR")
+        self._apply_icon(win)
         win.configure(bg=CARD)
         win.resizable(False, False)
         try:
@@ -952,6 +1040,7 @@ class NutScanApp:
             return
         win = tk.Toplevel(self.root)
         win.title("ค้นหาใน WiFi")
+        self._apply_icon(win)
         win.configure(bg=CARD)
         win.resizable(False, False)
         self._disc_win = win
@@ -1109,9 +1198,36 @@ class NutScanApp:
         if not self.result:
             return
         q = self.search_var.get().strip().lower()
-        self.result.apps.sort(key=lambda a: (LEVEL_ORDER[a.level], -a.score, a.package))
+        apps = list(self.result.apps)
+        if self._sort_col:
+            col = self._sort_col
+
+            def _key(a):
+                if col == "ระดับ":
+                    return (LEVEL_ORDER[a.level], -a.score, a.package)
+                if col == "คะแนน":
+                    return (a.score, -LEVEL_ORDER[a.level], a.package)
+                if col == "แอป":
+                    return a.package.lower()
+                if col == "ประเภท":
+                    return appkind.kind_of(a.package, hidden=a.has("hidden_icon"))[2]
+                if col == "ติดตั้งเมื่อ":
+                    return a.first_install or ""
+                if col == "ติดตั้งจาก":
+                    return a.installer_label.lower()
+                if col == "เหตุผลหลัก":
+                    main = [r for r in a.reasons if r.points] or a.reasons
+                    return (max(main, key=lambda r: r.points).text if main else "").lower()
+                return (LEVEL_ORDER[a.level], -a.score, a.package)
+
+            apps.sort(key=_key, reverse=self._sort_desc)
+        else:
+            apps.sort(key=lambda a: (LEVEL_ORDER[a.level], -a.score, a.package))
+        for c in getattr(self, "_tree_cols", ()):
+            mark = (" ▼" if self._sort_desc else " ▲") if c == self._sort_col else ""
+            self.tree.heading(c, text=c + mark)
         shown = 0
-        for a in self.result.apps:
+        for a in apps:
             if self.level_filter and a.level != self.level_filter:
                 continue
             if not self.level_filter and self.only_risky.get() and a.level == LEVEL_OK:
@@ -1122,7 +1238,9 @@ class NutScanApp:
             short = max(main, key=lambda r: r.points).text if main else "-"
             name = a.package + (("  (%s)" % a.official_name) if a.official_name else "")
             k = appkind.kind_of(a.package, hidden=a.has("hidden_icon"))
-            self.tree.insert("", "end", values=(a.level, a.score, name, "%s %s" % (k[1], k[2]), a.installer_label, short),
+            inst_date = (a.first_install or "-")[:16]
+            self.tree.insert("", "end",
+                             values=(a.level, a.score, name, "%s %s" % (k[1], k[2]), inst_date, a.installer_label, short),
                              tags=(a.level,))
             shown += 1
         parts = []
@@ -1244,6 +1362,8 @@ class NutScanApp:
             if not key:
                 return
             self.vt_key = key.strip()
+            self.settings["vt_api_key"] = self.vt_key
+            save_settings(self.settings)
         self.run_bg(lambda: actions.virustotal_check(self.result_device(), a.package, self.vt_key),
                     lambda m: (self.log(m), messagebox.showinfo("VirusTotal", m)), "กำลังตรวจกับ VirusTotal...")
 
@@ -1305,6 +1425,7 @@ class NutScanApp:
     def _dialog(self, title, size="640x440"):
         w = tk.Toplevel(self.root)
         w.title(title)
+        self._apply_icon(w)
         w.configure(bg=CARD)
         w.geometry(size)
         w.transient(self.root)
@@ -1436,6 +1557,7 @@ class NutScanApp:
         """หน้าต่างกรอกข้อมูลแบบเรียบร้อย คืน dict หรือ None ถ้าปิด"""
         w = tk.Toplevel(self.root)
         w.title(title)
+        self._apply_icon(w)
         w.configure(bg=CARD)
         w.resizable(False, False)
         box = tk.Frame(w, bg=CARD)
@@ -1491,18 +1613,358 @@ class NutScanApp:
 
     def edit_settings(self):
         fields = (("shop", "ชื่อร้าน"), ("branch", "สาขา"), ("phone", "เบอร์ร้าน"), ("technician", "ชื่อช่าง"),
-                  ("theme", "ธีมสี", THEME_NAMES))
+                  ("vt_api_key", "VirusTotal API Key (ถ้ามี)"), ("theme", "ธีมสี", THEME_NAMES))
         data = self._form("ตั้งค่าร้าน", fields, "บันทึก", self.settings)
         if data is None:
             return
         theme_changed = data.get("theme", "green") != self.settings.get("theme", "green")
-        self.settings = data
+        self.settings.update(data)
+        self.vt_key = os.environ.get("VT_API_KEY") or self.settings.get("vt_api_key", "")
         save_settings(self.settings)
         self._refresh_shop_label()
         self.log("บันทึกการตั้งค่าร้านแล้ว")
         if theme_changed:
             messagebox.showinfo(APP_NAME, "เปลี่ยนเป็นธีม%s แล้ว\nปิดโปรแกรมแล้วเปิดใหม่เพื่อใช้ธีมใหม่"
                                 % THEME_NAMES.get(data.get("theme"), ""))
+
+    # ---------------- จับตัวการที่เด้งบนจอตอนนี้ (Live Culprit Catcher) ---------------- #
+    def act_live_culprit(self):
+        """กดทันทีตอนโฆษณาเด้งบนจอมือถือ — จับทั้งตัวบนจอ, Overlay, ตัวการใน Logcat และประวัติล่าสุด"""
+        if self.busy:
+            return
+
+        def work():
+            return popups.capture_live_culprit(self.device())
+
+        def done(snap):
+            self._show_live_culprit_window(snap)
+
+        self.run_bg(work, done, "กำลังจับตัวการที่เด้งบนหน้าจอ + อ่าน Logcat...")
+
+    def _show_live_culprit_window(self, snap):
+        w = self._dialog("🎯 จับแอปที่เด้งบนหน้าจอตอนนี้", "860x540")
+        box = tk.Frame(w, bg=CARD)
+        box.pack(fill="both", expand=True, padx=16, pady=14)
+
+        banner_var = tk.StringVar()
+        banner = tk.Label(box, textvariable=banner_var, font=self.f_h, bg=BRAND_SOFT, fg=SOFT_FG,
+                          padx=12, pady=8, anchor="w", justify="left", wraplength=810)
+        banner.pack(fill="x", pady=(0, 8))
+
+        cols = ("บทบาท", "แพ็กเกจแอป", "ชนิด", "หลักฐานที่พบ")
+        tv = ttk.Treeview(box, columns=cols, show="headings", selectmode="browse")
+        for c, wd in zip(cols, (175, 225, 95, 320)):
+            tv.heading(c, text=c, anchor="w")
+            tv.column(c, width=wd, anchor="w", stretch=(c in ("แพ็กเกจแอป", "หลักฐานที่พบ")))
+        sb = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
+        tv.configure(yscrollcommand=sb.set)
+        tf = tk.Frame(box, bg=CARD)
+        tf.pack(fill="both", expand=True)
+        tv.pack(in_=tf, side="left", fill="both", expand=True)
+        sb.pack(in_=tf, side="right", fill="y")
+
+        def render(s):
+            tv.delete(*tv.get_children())
+            top_txt = s.top_pkg or "หน้าหลัก (Home)"
+            extra = []
+            if s.overlays:
+                extra.append("พบ Overlay ทับหน้าจอ %d ตัว" % len(s.overlays))
+            if s.browser_spam_count:
+                extra.append("พบสแปมแจ้งเตือนจากเว็บในเบราว์เซอร์ %d รายการ" % s.browser_spam_count)
+            msg = "หน้าจอที่แสดงอยู่ตอนนี้: %s" % top_txt
+            if extra:
+                msg += "  |  " + " · ".join(extra)
+            banner_var.set(msg)
+            banner.configure(
+                bg=DANGER_BG if (s.overlays or s.browser_spam_count or any(c.priority <= 2 for c in s.candidates)) else BRAND_SOFT,
+                fg=DANGER_FG if (s.overlays or s.browser_spam_count or any(c.priority <= 2 for c in s.candidates)) else SOFT_FG,
+            )
+            for c in s.candidates:
+                kind_lbl = "แอปผู้ใช้" if c.is_user_app else "ระบบ/เบราว์เซอร์"
+                tv.insert("", "end", values=(c.role, c.package, kind_lbl, c.detail))
+            if not s.candidates:
+                tv.insert("", "end", values=("ไม่พบแอปเด้ง", "-", "-",
+                                             "หน้าจออยู่ที่หน้าหลัก — รอจังหวะโฆษณาเด้งขึ้นจอแล้วกด 'จับภาพใหม่อีกครั้ง'"))
+            kids = tv.get_children()
+            if kids and s.candidates:
+                tv.selection_set(kids[0])
+
+        render(snap)
+
+        def picked_pkg():
+            sel = tv.selection()
+            if not sel:
+                messagebox.showinfo(APP_NAME, "เลือกแอปในรายการก่อน", parent=w)
+                return None
+            pkg = tv.item(sel[0], "values")[1]
+            if not pkg or pkg == "-":
+                return None
+            return pkg
+
+        def do_uninstall():
+            pkg = picked_pkg()
+            if not pkg:
+                return
+            if not messagebox.askyesno(APP_NAME, "ถอนการติดตั้ง %s ทันที?" % pkg, parent=w):
+                return
+
+            def fin(m):
+                self.log(m)
+                self.log_actions.add("ถอนการติดตั้ง", pkg, m)
+                if w.winfo_exists():
+                    for iid in tv.get_children():
+                        if tv.item(iid, "values")[1] == pkg:
+                            tv.delete(iid)
+                    messagebox.showinfo(APP_NAME, m, parent=w)
+            self.run_bg(lambda: actions.uninstall_app(self.device(), pkg), fin, "กำลังถอน %s..." % pkg)
+
+        def do_disable():
+            pkg = picked_pkg()
+            if not pkg:
+                return
+            if not messagebox.askyesno(APP_NAME, "ปิดใช้งาน %s ?" % pkg, parent=w):
+                return
+            self.run_bg(lambda: actions.disable_app(self.device(), pkg),
+                        lambda m: (self.log(m), self.log_actions.add("ปิดใช้งาน", pkg, m),
+                                   messagebox.showinfo(APP_NAME, m, parent=w) if w.winfo_exists() else None),
+                        "กำลังปิดใช้งาน %s..." % pkg)
+
+        def do_pull():
+            pkg = picked_pkg()
+            if not pkg:
+                return
+            self.run_bg(lambda: actions.pull_evidence(self.device(), pkg),
+                        lambda m: (self.log(m), self.log_actions.add("ดึง APK เป็นหลักฐาน", pkg, m),
+                                   messagebox.showinfo(APP_NAME, m, parent=w) if w.winfo_exists() else None),
+                        "กำลังดึง APK หลักฐาน...")
+
+        def do_recapture():
+            self.run_bg(lambda: popups.capture_live_culprit(self.device()),
+                        lambda s: render(s) if w.winfo_exists() else None,
+                        "กำลังจับตัวการบนหน้าจอใหม่...")
+
+        def do_browser_spam():
+            self.run_bg(lambda: actions.open_browser_notification_settings(self.device()),
+                        lambda m: (self.log(m), messagebox.showinfo(APP_NAME, m, parent=w) if w.winfo_exists() else None),
+                        "กำลังเปิดหน้าล้างสแปมเบราว์เซอร์...")
+
+        btns = tk.Frame(box, bg=CARD)
+        btns.pack(fill="x", pady=(10, 0))
+        ttk.Button(btns, text="🗑 ถอนแอปที่เลือก", command=do_uninstall, style="Danger.TButton").pack(side="left")
+        ttk.Button(btns, text="⏸ ปิดใช้งาน", command=do_disable).pack(side="left", padx=4)
+        ttk.Button(btns, text="💾 เก็บหลักฐาน", command=do_pull).pack(side="left", padx=4)
+        ttk.Button(btns, text="🌐 ล้างสแปมเบราว์เซอร์", command=do_browser_spam, style="Soft.TButton").pack(
+            side="left", padx=4)
+        ttk.Button(btns, text="ปิด", command=w.destroy).pack(side="right")
+        ttk.Button(btns, text="🔄 จับใหม่อีกครั้ง", command=do_recapture, style="Accent.TButton").pack(
+            side="right", padx=6)
+
+    # ------------------------ เครื่องมือเสริม & ยูทิลิตี้ ------------------------ #
+    def _apply_icon(self, win):
+        """ตั้งไอคอนโล่ NutScan บนหน้าต่างหลักและหน้าต่างย่อย"""
+        if IS_WINDOWS and ICON_ICO.is_file():
+            try:
+                win.iconbitmap(str(ICON_ICO))
+                return
+            except tk.TclError:
+                pass
+        if ICON_PNG.is_file():
+            try:
+                if self._icon_photo is None:
+                    self._icon_photo = tk.PhotoImage(file=str(ICON_PNG))
+                win.wm_iconphoto(True, self._icon_photo)
+            except tk.TclError:
+                pass
+
+    def _open_folder(self, folder):
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        try:
+            if IS_WINDOWS:
+                os.startfile(str(folder))
+            else:
+                webbrowser.open(Path(folder).as_uri())
+        except OSError as e:
+            messagebox.showerror(APP_NAME, "เปิดโฟลเดอร์ไม่ได้: %s" % e)
+
+    def _sort_by(self, col):
+        if self._sort_col == col:
+            self._sort_desc = not self._sort_desc
+        else:
+            self._sort_col = col
+            self._sort_desc = col in ("คะแนน", "ติดตั้งเมื่อ")
+        self.fill_tree()
+
+    def _copy_package(self):
+        a = self.selected()
+        if not a:
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(a.package)
+        self.log("คัดลอกชื่อแพ็กเกจแล้ว: " + a.package)
+
+    def _tree_popup(self, event):
+        iid = self.tree.identify_row(event.y)
+        if not iid:
+            return
+        self.tree.selection_set(iid)
+        self.show_detail()
+        self._update_state()
+        menu = tk.Menu(self.root, tearoff=False, font=self.f_base)
+        menu.add_command(label="🗑 ถอนแอป", command=self.act_uninstall)
+        menu.add_command(label="⏸ ปิดใช้งาน", command=self.act_disable)
+        menu.add_command(label="🔒 ถอนสิทธิ์", command=self.act_revoke)
+        menu.add_command(label="🔬 ตรวจเชิงลึก (ดึง APK)", command=self.act_deep)
+        menu.add_command(label="💾 เก็บหลักฐาน (APK)",
+                         command=lambda: self.app_action(actions.pull_evidence, "ดึง APK เป็นหลักฐาน"))
+        menu.add_command(label="🔎 ตรวจกับ VirusTotal", command=self.act_vt)
+        menu.add_separator()
+        menu.add_command(label="📱 เปิดหน้าข้อมูลแอปบนมือถือ",
+                         command=lambda: self.app_action(actions.open_app_info, None))
+        menu.add_command(label="📋 คัดลอกชื่อแพ็กเกจ", command=self._copy_package)
+        menu.add_command(label="🌐 ค้นหาใน Google", command=self._search_app)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def act_restart_adb(self):
+        if not self.adb.path:
+            messagebox.showinfo(APP_NAME, "ไม่พบ ADB — กดปุ่ม 'ดาวน์โหลด ADB' ก่อน")
+            return
+        self.run_bg(self.adb.restart_server, lambda m: (self.log(m), self.refresh_devices()),
+                    "กำลังรีสตาร์ตเซิร์ฟเวอร์ ADB...")
+
+    def act_inspect_apk(self):
+        path = filedialog.askopenfilename(
+            parent=self.root,
+            title="เลือกไฟล์ APK เพื่อตรวจสอบ",
+            filetypes=(("ไฟล์ Android APK", "*.apk"), ("ทุกไฟล์", "*.*")),
+        )
+        if not path:
+            return
+
+        def work():
+            info = apkinfo.analyze_apk(path)
+            sha = actions.sha256_file(path)
+            size_mb = Path(path).stat().st_size / (1024 * 1024)
+            return info, sha, size_mb
+
+        def done(res):
+            info, sha, size_mb = res
+            w = self._dialog("ผลวิเคราะห์ไฟล์ APK — %s" % Path(path).name, "700x520")
+            box = tk.Frame(w, bg=CARD)
+            box.pack(fill="both", expand=True, padx=16, pady=14)
+            risk_flags = []
+            if info.weak_keys:
+                risk_flags.append(("high", "เซ็นด้วยคีย์ทดสอบสาธารณะ: %s" % ", ".join(info.weak_keys)))
+            if info.hook_libs:
+                risk_flags.append(("high", "พบไลบรารี hook/ดัดแปลงแอป: %s" % ", ".join(
+                    sorted({p.rsplit("/", 1)[-1] for p in info.hook_libs}))))
+            if any("ZIP" in e for e in info.errors):
+                risk_flags.append(("high", "โครงสร้างไฟล์ APK ผิดปกติ (อาจถูกดัดแปลงเพื่อกันการวิเคราะห์)"))
+            if not info.certs:
+                risk_flags.append(("warn", "ไม่พบลายเซ็นดิจิทัลที่อ่านได้"))
+
+            verdict_lv = LEVEL_DANGER if any(s == "high" for s, _ in risk_flags) else (
+                LEVEL_SUSPECT if risk_flags else LEVEL_OK)
+            verdict_txt = {
+                LEVEL_DANGER: "⚠ พบความเสี่ยงสูงในไฟล์ APK นี้",
+                LEVEL_SUSPECT: "! พบข้อสังเกต ควรตรวจสอบเพิ่มเติม",
+                LEVEL_OK: "✓ ไม่พบคีย์ทดสอบหรือไลบรารี hook (คัดกรองเบื้องต้น)",
+            }[verdict_lv]
+            fg, soft, _ = LEVEL_STYLE[verdict_lv]
+            tk.Label(box, text=verdict_txt, font=self.f_h, bg=soft, fg=fg, padx=12, pady=8, anchor="w").pack(
+                fill="x", pady=(0, 10))
+
+            txt = tk.Text(box, wrap="word", bd=0, highlightthickness=1, highlightbackground=LINE, bg=FIELD, fg=INK,
+                          padx=12, pady=10, font=self.f_base, spacing3=3)
+            txt.pack(fill="both", expand=True)
+            txt.tag_configure("head", font=self.f_bold, spacing1=8)
+            txt.tag_configure("mono", font=("Courier New", 9), foreground=MUTED)
+            txt.tag_configure("danger", foreground=DANGER_FG, font=self.f_bold)
+            parts = [
+                ("ไฟล์: ", "head"), ("%s (%.2f MB)\n" % (Path(path).name, size_mb), None),
+                ("ที่อยู่: ", "head"), (str(path) + "\n", "mono"),
+                ("SHA-256: ", "head"), (sha + "\n", "mono"),
+                ("รูปแบบลายเซ็น: ", "head"), (", ".join(info.schemes) or "ไม่พบ", None), ("\n", None),
+                ("ไลบรารี Native (.so): ", "head"), ("%d ไฟล์\n" % len(info.native_libs), None),
+            ]
+            if risk_flags:
+                parts.append(("\nสิ่งผิดปกติที่ตรวจพบ\n", "head"))
+                for _, msg in risk_flags:
+                    parts.append(("• %s\n" % msg, "danger"))
+            if info.certs:
+                parts.append(("\nใบรับรองลายเซ็น (%d รายการ)\n" % len(info.certs), "head"))
+                for idx, c in enumerate(info.certs, 1):
+                    parts.append(("%d) ผู้เซ็น: %s\n" % (idx, c.subject or "-"), None))
+                    parts.append(("   SHA-256: %s\n" % c.sha256, "mono"))
+                    if c.weak_key_label:
+                        parts.append(("   ⚠ %s\n" % c.weak_key_label, "danger"))
+            if info.errors:
+                parts.append(("\nหมายเหตุการอ่านไฟล์\n", "head"))
+                for e in info.errors:
+                    parts.append(("• %s\n" % e, None))
+            self._set_text(txt, parts)
+
+            def copy_sha():
+                self.root.clipboard_clear()
+                self.root.clipboard_append(sha)
+                self.log("คัดลอก SHA-256 ของไฟล์ APK แล้ว")
+
+            def check_vt():
+                if not self.vt_key:
+                    key = simpledialog.askstring(
+                        APP_NAME, "ใส่ VirusTotal API key (สมัครฟรีที่ virustotal.com)\n"
+                        "ส่งไปแค่ค่า SHA-256 ไม่ได้อัปโหลดไฟล์", show="*", parent=w)
+                    if not key:
+                        return
+                    self.vt_key = key.strip()
+                    self.settings["vt_api_key"] = self.vt_key
+                    save_settings(self.settings)
+                self.run_bg(lambda: actions.virustotal_check_sha256(sha, self.vt_key),
+                            lambda m: (self.log(m), messagebox.showinfo("VirusTotal", m, parent=w)),
+                            "กำลังตรวจ SHA-256 กับ VirusTotal...")
+
+            btns = tk.Frame(box, bg=CARD)
+            btns.pack(fill="x", pady=(10, 0))
+            ttk.Button(btns, text="📋 คัดลอก SHA-256", command=copy_sha).pack(side="left")
+            ttk.Button(btns, text="🔎 ตรวจกับ VirusTotal", command=check_vt, style="Soft.TButton").pack(
+                side="left", padx=6)
+            ttk.Button(btns, text="ปิด", command=w.destroy, style="Accent.TButton").pack(side="right")
+
+        self.run_bg(work, done, "กำลังวิเคราะห์ไฟล์ APK...")
+
+    def about_window(self):
+        ioc_count = len(self.iocs) if self.iocs is not None else len(load_ioc(auto_download=False, log=lambda *_: None))
+        adb_status = self.adb.path if self.adb.path else "ยังไม่ได้ติดตั้ง (กด 'ดาวน์โหลด ADB')"
+        info_txt = (
+            "%s เวอร์ชัน %s\n\n"
+            "เครื่องมือตรวจคัดกรองแอปดูดเงิน แอดแวร์เด้ง และแอปแอบติดตามบนมือถือ Android\n"
+            "สำหรับช่างหน้าร้านและผู้ใช้งานทั่วไป\n\n"
+            "ข้อมูลระบบ:\n"
+            "• โฟลเดอร์เก็บข้อมูล: %s\n"
+            "• ADB: %s\n"
+            "• ฐานข้อมูล Stalkerware IOC: %d แพ็กเกจ\n"
+            "• แอปทางการที่บันทึกไว้: %d แอป\n"
+            "• ตระกูลมัลแวร์อ้างอิง: %d ตระกูล · ชื่อแอปบังหน้า: %d ชื่อ\n\n"
+            "ปุ่มลัด:\n"
+            "• F5 = เริ่มสแกน   • F6 = จับแอปที่เด้งบนจอตอนนี้\n"
+            "• Ctrl+F = ค้นหาแอป   • Ctrl+R = รีเฟรชอุปกรณ์\n"
+            "• คลิกหัวคอลัมน์ = เรียงลำดับ (รวม 'ติดตั้งเมื่อ')   • คลิกขวาแถวแอป = เมนูจัดการด่วน"
+            % (APP_NAME, APP_VERSION, HOME_DIR, adb_status, ioc_count, len(self.official),
+               families.count(), reported_apps.count())
+        )
+        w = self._dialog("เกี่ยวกับ %s" % APP_NAME, "620x420")
+        box = tk.Frame(w, bg=CARD)
+        box.pack(fill="both", expand=True, padx=18, pady=14)
+        t = tk.Text(box, wrap="word", bd=0, highlightthickness=0, bg=CARD, fg=INK, font=self.f_base, spacing3=3)
+        t.pack(fill="both", expand=True)
+        t.tag_configure("first", font=self.f_h)
+        self._set_text(t, [(info_txt.splitlines()[0] + "\n", "first"), ("\n".join(info_txt.splitlines()[1:]), None)])
+        btns = tk.Frame(box, bg=CARD)
+        btns.pack(fill="x", pady=(10, 0))
+        ttk.Button(btns, text="📂 เปิดโฟลเดอร์ข้อมูล", command=lambda: self._open_folder(DATA_DIR)).pack(side="left")
+        ttk.Button(btns, text="ปิด", command=w.destroy, style="Accent.TButton").pack(side="right")
 
     def act_finish(self):
         if not messagebox.askyesno(APP_NAME, "จบงาน: ปิด Wireless/USB debugging และ Developer options บนมือถือ?\n"
@@ -1534,11 +1996,16 @@ class NutScanApp:
 
 
 def _enable_dpi_awareness():
-    """ให้ตัวอักษรคมชัดบนจอความละเอียดสูงของ Windows"""
+    """ให้ตัวอักษรคมชัดบนจอความละเอียดสูง และแยกไอคอนบน Taskbar ของ Windows"""
     if IS_WINDOWS:
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("NutScan.Antivirus.2.3")
         except Exception:  # noqa: BLE001
             pass
 

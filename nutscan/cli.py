@@ -66,6 +66,7 @@ def main(argv):
         sp = sub.add_parser(name, help=h)
         sp.add_argument("package")
     sub.add_parser("admin-settings", help="เปิดหน้าผู้ดูแลอุปกรณ์บนมือถือ")
+    sub.add_parser("live-culprit", help="จับแอปตัวการที่กำลังเด้งอยู่บนหน้าจอตอนนี้ (top activity + overlay + logcat)")
     p = sub.add_parser("popups", help="หาแอปที่เด้งโฆษณา/ขึ้นหน้าจอเอง (สแกนก่อนแล้วเฝ้าดู)")
     p.add_argument("--seconds", type=int, default=120, help="เวลาเฝ้าดู (วินาที) ห้ามแตะมือถือระหว่างนี้")
     sub.add_parser("disabled", help="แสดงแอปที่ปิดใช้งานอยู่")
@@ -193,6 +194,16 @@ def main(argv):
             if not key:
                 raise AdbError("ตั้งค่าตัวแปร VT_API_KEY ก่อน (สมัครฟรีที่ virustotal.com)")
             print(actions.virustotal_check(adb, a.package, key))
+        elif a.cmd == "live-culprit":
+            from .popups import capture_live_culprit
+            snap = capture_live_culprit(adb)
+            print("หน้าจอตอนนี้:", snap.top_pkg or "-")
+            if snap.overlays:
+                print("Overlay:", ", ".join(snap.overlays))
+            if snap.browser_spam_count:
+                print("⚠ พบสแปมแจ้งเตือนจากเว็บในเบราว์เซอร์:", snap.browser_spam_count)
+            for c in snap.candidates:
+                print("[%s] %s (%s) — %s" % (c.role, c.package, "ผู้ใช้" if c.is_user_app else "ระบบ", c.detail))
         elif a.cmd == "popups":
             from .popups import apply_evidence, watch
             res = scan_device(adb, load_ioc(), load_official(), deep=False, log=lambda *_: None)

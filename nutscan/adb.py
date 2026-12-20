@@ -11,7 +11,7 @@ import zipfile
 import platform
 from pathlib import Path
 
-from .config import DATA_DIR, HOME_DIR, IS_WINDOWS, LOCAL_PT_DIR, PLATFORM_TOOLS_URL, USER_AGENT
+from .config import BASE_DIR, BUNDLE_DIR, DATA_DIR, HOME_DIR, IS_WINDOWS, LOCAL_PT_DIR, PLATFORM_TOOLS_URL, USER_AGENT
 
 
 class AdbError(Exception):
@@ -38,6 +38,8 @@ def find_adb():
     if os.environ.get("ADB"):
         candidates.append(Path(os.environ["ADB"]))
     candidates.append(LOCAL_PT_DIR / exe)
+    candidates.append(BASE_DIR / "platform-tools" / exe)
+    candidates.append(BUNDLE_DIR / "platform-tools" / exe)
     which = shutil.which("adb")
     if which:
         candidates.append(Path(which))
@@ -124,10 +126,8 @@ class Adb:
         return self.run("shell", command, timeout=timeout)
 
     def setting(self, namespace, key):
-        try:
-            v = self.shell("settings get %s %s" % (namespace, key), timeout=20).strip()
-        except AdbError:
-            return ""
+        """อ่าน settings — คำสั่งพังให้ยก AdbError (ผู้เรียกต้องบันทึกว่าสแกนไม่ครบ ไม่ใช่แกล้งว่าค่าว่าง)"""
+        v = self.shell("settings get %s %s" % (namespace, key), timeout=20).strip()
         return "" if v == "null" else v
 
     def prop(self, name):
@@ -170,6 +170,15 @@ class Adb:
 
     def disconnect(self, address=None):
         return self.run(*(["disconnect"] + ([address] if address else [])), use_serial=False, timeout=20).strip()
+
+    def restart_server(self):
+        """รีสตาร์ตเซิร์ฟเวอร์ ADB เมื่อเครื่องค้างสถานะ offline หรือเชื่อมต่อไม่ขึ้น"""
+        try:
+            self.run("kill-server", use_serial=False, timeout=20)
+        except AdbError:
+            pass
+        self.run("start-server", use_serial=False, timeout=30)
+        return "รีสตาร์ตเซิร์ฟเวอร์ ADB เรียบร้อยแล้ว"
 
     def device_info(self):
         return {

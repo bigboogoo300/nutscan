@@ -5,7 +5,7 @@ import re
 import time
 import urllib.request
 
-from .config import DATA_DIR, IOC_CACHE, IOC_URL, USER_AGENT
+from .config import DATA_DIR, IOC_CACHE, IOC_SEED, IOC_URL, USER_AGENT
 
 
 def parse_ioc_yaml(text):
@@ -60,6 +60,19 @@ def update_ioc():
     return iocs
 
 
+def _load_seed(log=print):
+    if IOC_SEED.is_file():
+        try:
+            text = IOC_SEED.read_text(encoding="utf-8")
+            iocs = parse_ioc_yaml(text)
+            if iocs:
+                log("ใช้ฐานข้อมูล stalkerware ในตัว (%d แพ็กเกจ)" % len(iocs))
+                return iocs
+        except OSError:
+            pass
+    return {}
+
+
 def load_ioc(auto_download=True, log=print):
     if IOC_CACHE.exists():
         iocs = parse_ioc_yaml(IOC_CACHE.read_text(encoding="utf-8"))
@@ -76,5 +89,8 @@ def load_ioc(auto_download=True, log=print):
             log("ดาวน์โหลดฐานข้อมูล stalkerware แล้ว (%d แพ็กเกจ)" % len(iocs))
             return iocs
         except Exception as e:  # noqa: BLE001
+            seeded = _load_seed(log=log)
+            if seeded:
+                return seeded
             log("⚠ ดาวน์โหลดฐานข้อมูล stalkerware ไม่ได้ (%s) — สแกนจากพฤติกรรมอย่างเดียว" % e)
-    return {}
+    return _load_seed(log=log)

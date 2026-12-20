@@ -108,7 +108,11 @@ def compare_baseline(info, current_pkgs):
 
 # ---------------------------- ตั้งค่าร้าน ----------------------------------- #
 def load_settings():
-    return _load(SETTINGS_FILE, {"shop": "", "branch": "", "technician": "", "phone": ""})
+    defaults = {"shop": "", "branch": "", "technician": "", "phone": "", "theme": "green", "vt_api_key": ""}
+    data = _load(SETTINGS_FILE, {})
+    if isinstance(data, dict):
+        defaults.update(data)
+    return defaults
 
 
 def save_settings(data):

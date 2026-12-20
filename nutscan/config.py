@@ -7,14 +7,42 @@ import sys
 from pathlib import Path
 
 APP_NAME = "NutScan"
-APP_VERSION = "2.1"
+APP_VERSION = "2.3.0"
 USER_AGENT = "nutscan/" + APP_VERSION
 
 if getattr(sys, "frozen", False):          # รันจากไฟล์ .exe (PyInstaller) → เก็บข้อมูลข้างไฟล์ .exe
     BASE_DIR = Path(sys.executable).resolve().parent
+    BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 else:
     BASE_DIR = Path(__file__).resolve().parent.parent
-HOME_DIR = Path(os.environ.get("NUTSCAN_HOME") or BASE_DIR)   # ที่เก็บข้อมูล (เปลี่ยนได้ด้วย NUTSCAN_HOME)
+    BUNDLE_DIR = BASE_DIR
+
+
+def _is_writable_dir(path):
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".nutscan_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _resolve_home_dir():
+    env_home = os.environ.get("NUTSCAN_HOME")
+    if env_home:
+        return Path(env_home)
+    if _is_writable_dir(BASE_DIR):
+        return BASE_DIR
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "NutScan"
+
+
+HOME_DIR = _resolve_home_dir()                # ที่เก็บข้อมูล (เปลี่ยนได้ด้วย NUTSCAN_HOME)
+ASSETS_DIR = BUNDLE_DIR / "assets"
+ICON_ICO = ASSETS_DIR / "nutscan.ico"
+ICON_PNG = ASSETS_DIR / "nutscan.png"
+IOC_SEED = ASSETS_DIR / "ioc_seed.yaml"
 DATA_DIR = HOME_DIR / "data"
 REPORT_DIR = HOME_DIR / "reports"
 EVIDENCE_DIR = HOME_DIR / "evidence"          # ไฟล์ APK ที่ดึงมาเป็นหลักฐาน
@@ -64,7 +92,14 @@ WEIGHTS = {
     "loan_data": 3,              # แอปเงินกู้ที่ได้สิทธิ์อ่านรายชื่อ/ประวัติโทร
     "popup_overlay": 4,          # เห็นหน้าต่างแสดงทับหน้าจอขณะเฝ้าดู
     "popup_focus": 3,            # ขึ้นมาอยู่หน้าจอเองขณะเฝ้าดู
-    "popup_history": 2,          # ประวัติระบบ: ขึ้นหน้าจอทั้งที่ไม่มีไอคอน
+    "popup_caller": 4,           # หลักฐานจาก logcat/ระบบ: สั่งเปิดหน้าจอ/เบราว์เซอร์โฆษณาเอง
+    "popup_history": 2,          # ประวัติระบบ: ขึ้นหน้าจอทั้งที่ไม่มีไอคอน หรือเด้งซ้ำผิดปกติ
+    # กฎเพิ่มเติม v2.3 (จับแอดแวร์เด้งจาก Play Store / Dual App / OEM)
+    "usage_stats": 2,            # อ่านได้ว่าเปิดแอปอะไรอยู่ (แอดแวร์/โทรจันธนาคารใช้ดักจังหวะ)
+    "full_screen_intent": 2,     # สิทธิ์เด้งหน้าจอเต็มจออัตโนมัติ (Full-Screen Intent)
+    "adware_combo": 3,           # ชุดพฤติกรรมแอดแวร์ (ซ่อนไอคอน/แอปเครื่องมือ + สิทธิ์เด้ง/รันเบื้องหลัง)
+    "secondary_user": 3,         # ติดตั้งซ่อนในผู้ใช้ที่ 2 (Dual App / Second Space / โปรไฟล์งาน)
+    "oem_adware": 4,             # แอประบบโฆษณาแถมจากเครื่อง/ค่ายมือถือ
 }
 
 LEVEL_DANGER = "อันตราย"
@@ -77,20 +112,85 @@ THRESHOLD_HIGH = 8      # 8 ขึ้นไป = เสี่ยงสูง
 DEEP_CHECK_MIN_SCORE = 4
 DEEP_CHECK_MAX_APPS = 15
 
-# ร้านค้าแอปที่เชื่อถือได้
+# ร้านค้าแอปและตัวอัปเดตทางการของผู้ผลิตที่เชื่อถือได้ (ลดการจับผิดแอปแท้ของเครื่อง)
 TRUSTED_INSTALLERS = {
     "com.android.vending": "Google Play",
+    "com.google.android.setupwizard": "Android Setup",
+    "com.google.android.apps.restore": "Google Restore",
+    "com.google.android.gms": "Google Play Services",
     "com.sec.android.app.samsungapps": "Galaxy Store",
+    "com.samsung.android.app.updatecenter": "Samsung Update",
+    "com.samsung.android.app.omcagent": "Samsung OMC Setup",
+    "com.sec.android.preloadinstaller": "Samsung Preload",
+    "com.samsung.android.scloud": "Samsung Cloud",
+    "com.samsung.android.mateagent": "Samsung Setup",
+    "com.sec.android.easyMover": "Samsung Smart Switch",
+    "com.facebook.system": "Meta App Installer",
+    "com.facebook.appmanager": "Meta App Manager",
     "com.huawei.appmarket": "Huawei AppGallery",
+    "com.hihonor.appmarket": "HONOR App Market",
     "com.xiaomi.market": "Xiaomi GetApps",
     "com.xiaomi.mipicks": "Xiaomi GetApps",
+    "com.miui.mipicks": "Xiaomi GetApps",
+    "com.xiaomi.discover": "Xiaomi System Updater",
     "com.heytap.market": "OPPO/realme App Market",
+    "com.heytap.appmarket": "OPPO/realme App Market",
     "com.oppo.market": "OPPO App Market",
+    "com.oplus.appdetail": "OPPO/OnePlus Installer",
     "com.bbk.appstore": "vivo App Store",
     "com.vivo.appstore": "vivo App Store",
+    "com.transsion.palmstore": "Palm Store",
     "com.amazon.venezia": "Amazon Appstore",
     "org.fdroid.fdroid": "F-Droid",
     "com.aurora.store": "Aurora Store",
+}
+
+# แอปทั่วไปที่ผู้ใช้มักใช้เปิดไฟล์ APK (ห้ามไปแจ้งว่าแอปเหล่านี้เป็น "ดรอปเปอร์มัลแวร์" เสียเอง)
+COMMON_FILE_SOURCES = {
+    "com.android.chrome", "com.sec.android.app.sbrowser", "org.mozilla.firefox", "com.brave.browser",
+    "com.microsoft.emmx", "com.opera.browser", "com.google.android.apps.docs",
+    "jp.naver.line.android", "com.facebook.orca", "org.telegram.messenger", "com.whatsapp",
+    "com.google.android.apps.nbu.files", "com.sec.android.app.myfiles",
+    "com.mi.android.globalFileexplorer", "com.android.documentsui", "com.coloros.filemanager",
+    "com.oneplus.filemanager", "com.vivo.filemanager", "com.huawei.hidisk",
+}
+
+# แอปบริการหลักของ Google/ระบบที่ปกติไม่มีไอคอนบนหน้าจอ (ไม่ต้องเตือนว่าซ่อนตัวเมื่อลงจากสโตร์)
+SAFE_HIDDEN_HELPERS = {
+    "com.google.android.safetycore", "com.google.android.contactkeys", "com.google.ar.core",
+    "com.google.android.webview", "com.google.android.trichromelibrary", "com.google.android.gms",
+    "com.android.vending", "com.google.android.as", "com.google.android.tts",
+    "com.samsung.android.app.reminder", "com.sec.android.app.kidshome",
+    "com.samsung.android.carriermatching", "com.samsung.sree",
+}
+
+# แอปยอดนิยมจากสโตร์ที่ปกติขอสิทธิ์แจ้งเตือน/แสดงทับ/ไม่จำกัดแบตได้ (ไม่ลดคะแนนให้แอปแปลกหน้าจาก Play Store!)
+WELL_KNOWN_STORE_APPS = {
+    "jp.naver.line.android", "com.facebook.katana", "com.facebook.orca", "com.facebook.lite",
+    "com.instagram.android", "com.whatsapp", "org.telegram.messenger", "com.ss.android.ugc.trill",
+    "com.zhiliaoapp.musically", "com.google.android.youtube", "com.google.android.apps.youtube.music",
+    "com.google.android.apps.maps", "com.google.android.apps.photos", "com.google.android.apps.docs",
+    "com.google.android.gm", "com.android.chrome", "com.sec.android.app.sbrowser", "com.brave.browser",
+    "com.shopee.th", "com.lazada.android", "com.grabtaxi.passenger", "com.linecorp.linemanth",
+    "com.spotify.music", "com.netflix.mediaclient", "com.openai.chatgpt", "com.anthropic.claude",
+    "com.microsoft.teams", "com.microsoft.office.outlook", "us.zoom.videomeetings",
+    "com.discord", "com.twitter.android", "com.truecaller",
+}
+
+# แอประบบโฆษณาแถมจากเครื่อง/ค่ายมือถือที่มักยิงโฆษณาหรือแอบลงแอปเอง
+OEM_ADWARE_PREFIXES = (
+    "com.aura.oobe.", "com.dti.", "com.ironsource.aura", "com.ironsource.appcloud",
+    "com.miui.msa.global", "com.glance.internet", "com.cootek.", "com.apusapps.",
+    "com.cleanmaster.", "com.cheetahmobile.", "com.duapps.",
+)
+
+# ตัวติดตั้งของระบบ (ผู้ใช้กดไฟล์ APK) — ตัวดรอปเปอร์จริงอยู่ใน initiating/originating
+GENERIC_INSTALLERS = {
+    "com.google.android.packageinstaller",
+    "com.android.packageinstaller",
+    "com.miui.packageinstaller",
+    "com.samsung.android.packageinstaller",
+    "com.android.shell",
 }
 
 # ชื่ออ่านง่ายของแหล่งติดตั้งที่ไม่ใช่สโตร์
@@ -141,7 +241,14 @@ SHOWN_PERMS = {
     "android.permission.READ_CONTACTS": "รายชื่อติดต่อ",
 }
 
-APPOPS_CHECKED = ("SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES", "ACCESS_RESTRICTED_SETTINGS")
+APPOPS_CHECKED = (
+    "SYSTEM_ALERT_WINDOW",
+    "REQUEST_INSTALL_PACKAGES",
+    "ACCESS_RESTRICTED_SETTINGS",
+    "GET_USAGE_STATS",
+    "USE_FULL_SCREEN_INTENT",
+    "WRITE_SETTINGS",
+)
 
 # คำในชื่อแพ็กเกจที่บ่งว่าเลียนแบบธนาคาร/หน่วยงานไทย (ใช้กับแอปที่ไม่ได้มาจากสโตร์เท่านั้น)
 IMPERSONATION_EXACT = {

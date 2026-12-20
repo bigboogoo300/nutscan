@@ -5,6 +5,7 @@ evidence/
 platform-tools/
 build/
 dist/
+installer_out/
 *.spec
 # ไฟล์สำเร็จรูป (แจกผ่าน GitHub Releases แทน)
 *.zip
