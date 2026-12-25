@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title สร้างไฟล์ EXE และตัวติดตั้ง - NutScan v2.3.1
+title สร้างไฟล์ EXE และตัวติดตั้ง - NutScan v2.3.6
 cd /d "%~dp0"
 
 set "PYEXE="
@@ -12,7 +12,17 @@ if not defined PYEXE (
 )
 
 echo [1/4] สร้างไอคอนและทดสอบโค้ด...
-"%PYEXE%" make_icon.py
+"%PYEXE%" -c "import PIL" >nul 2>nul
+if errorlevel 1 (
+    if exist "assets\nutscan.ico" (
+        echo     ไม่มี Pillow - ใช้ไอคอน assets\nutscan.ico ที่มีอยู่แล้ว
+    ) else (
+        echo [!] ไม่มี Pillow และไม่พบ assets\nutscan.ico - ติดตั้งด้วย: pip install pillow
+        pause ^& exit /b 1
+    )
+) else (
+    "%PYEXE%" make_icon.py
+)
 "%PYEXE%" -m unittest discover -s tests -v
 if errorlevel 1 ( echo [!] ทดสอบไม่ผ่าน & pause & exit /b 1 )
 
@@ -34,5 +44,5 @@ if defined ISCC ( "%ISCC%" installer.iss ) else echo     ข้าม - ไม�
 echo.
 echo เสร็จเรียบร้อย:
 echo   - พกพา     : dist\NutScan\NutScan.exe
-echo   - ตัวติดตั้ง : installer_out\NutScan-Setup-v2.3.1.exe
+echo   - ตัวติดตั้ง : installer_out\NutScan-Setup-v2.3.6.exe
 pause
