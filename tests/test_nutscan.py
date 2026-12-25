@@ -513,5 +513,213 @@ class ScenarioTests(unittest.TestCase):
             actions.force_stop(self.adb, "x; rm -rf /")
 
 
+_AUDIT_ENV = (
+    "FAKE_PM_SUFFIX", "FAKE_PM_I_GARBAGE", "FAKE_PM_PATH_ERROR", "FAKE_LIST_USERS_BAD",
+    "FAKE_UNINSTALL_ERROR", "FAKE_LAUNCHER_TEXT", "FAKE_SYS_FAIL", "FAKE_SETTING_FAIL",
+    "FAKE_TRACE", "FAKE_INITIATING", "FAKE_ORIGINATING", "FAKE_DUAL", "FAKE_DPM_OK",
+    "FAKE_STICKY", "FAKE_ERR_STDERR", "FAKE_HWSERIAL", "FAKE_REVOKE_FAIL",
+)
+
+
+class RealDeviceAuditTests(unittest.TestCase):
+    """บั๊ก 9 จุดจากเครื่องจริง — ข้อความ ADB ไม่ตรงกับที่ตัวจำลองเดิมพิมพ์"""
+
+    def setUp(self):
+        for key in _AUDIT_ENV:
+            os.environ.pop(key, None)
+        reset_fake_state("infected")
+        reset_fake_state("shop")
+
+    def tearDown(self):
+        self.setUp()
+
+    def test_pm_list_keeps_apps_when_installer_line_has_uid(self):
+        parsed = scanner.parse_pm_list(
+            "package:com.hidden.ads  installer=com.android.vending uid:10199\n"
+            "package:com.evil.app  installer=null uid:10200\n")
+        self.assertEqual(parsed, {"com.hidden.ads": "com.android.vending", "com.evil.app": ""})
+        os.environ["FAKE_PM_SUFFIX"] = "uid:10123"
+        res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        self.assertIsNotNone(res.find("com.pea.billpay"))
+        self.assertTrue(res.find("com.whatsapp").from_store)
+        self.assertNotIn("อ่านแหล่งติดตั้งแอป", res.failed_checks)
+        self.assertFalse(res.incomplete)
+
+    def test_unreadable_installer_list_falls_back_and_marks_incomplete(self):
+        os.environ["FAKE_PM_I_GARBAGE"] = "1"
+        res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        self.assertIsNotNone(res.find("com.pea.billpay"))
+        self.assertIn("อ่านแหล่งติดตั้งแอป", res.failed_checks)
+        self.assertTrue(res.incomplete)
+        self.assertIn("สแกนไม่ครบ", res.flags[0].text)
+
+    def test_pm_path_error_is_not_a_successful_uninstall(self):
+        os.environ["FAKE_PM_PATH_ERROR"] = "1"
+        with self.assertRaises(AdbError) as cm:
+            actions.uninstall_app(fake_adb("infected"), "com.thetruth")
+        self.assertNotIn("หายจริง", str(cm.exception))
+        self.assertIn("ห้ามสรุปว่าถอนสำเร็จ", str(cm.exception))
+
+    def test_unknown_user_list_is_not_a_successful_uninstall(self):
+        os.environ["FAKE_LIST_USERS_BAD"] = "1"
+        with self.assertRaises(AdbError) as cm:
+            actions.uninstall_app(fake_adb("infected"), "com.thetruth")
+        self.assertNotIn("หายจริง", str(cm.exception))
+        self.assertIn("ห้ามสรุปว่าถอนสำเร็จ", str(cm.exception))
+
+    def test_uninstall_clears_accessibility_and_tries_dpm_on_any_error(self):
+        trace = Path(TMP_HOME) / "trace.txt"
+        if trace.exists():
+            trace.unlink()
+        os.environ["FAKE_TRACE"] = str(trace)
+        os.environ["FAKE_DUAL"] = "com.pea.billpay"
+        os.environ["FAKE_UNINSTALL_ERROR"] = "DELETE_FAILED_INTERNAL_ERROR"
+        os.environ["FAKE_DPM_OK"] = "1"
+        msg = actions.uninstall_app(fake_adb("infected"), "com.pea.billpay")
+        self.assertIn("หายจริง", msg)
+        logged = trace.read_text(encoding="utf-8")
+        self.assertIn("dpm remove-active-admin --user 0 ", logged)
+        self.assertIn("dpm remove-active-admin --user 999 ", logged)
+        puts = [ln for ln in logged.splitlines() if "put secure enabled_accessibility_services" in ln]
+        self.assertTrue(puts)
+        self.assertNotIn("com.pea.billpay/", puts[0])
+        self.assertIn("com.google.android.marvin.talkback/", puts[0])
+
+    def test_window_focus_real_formats_and_store_fullscreen_score(self):
+        self.assertIsNone(popups.parse_windows("mCurrentFocus=Window{9abc u0 AdPopup}")["focus"])
+        self.assertEqual(popups.parse_windows("mCurrentFocus=Window{9abc u0 d0 com.evil/.Ad}")["focus"], "com.evil")
+        self.assertEqual(
+            popups.parse_windows("mCurrentFocus=Window{9abc u0 com.evil/.Ad EXITING}")["focus"], "com.evil")
+        owned = ("  Window #2 Window{77aa u0 AdPopup}:\n"
+                 "    mOwnerUid=10234 package=com.real.ads appop=SYSTEM_ALERT_WINDOW\n"
+                 "    isOnScreen=true\n"
+                 "  mCurrentFocus=Window{77aa u0 AdPopup}")
+        parsed = popups.parse_windows(owned)
+        self.assertEqual(parsed["focus"], "com.real.ads")
+        self.assertEqual(parsed["overlay"], {"com.real.ads"})
+
+        store = scanner.AppResult(package="com.store.ads", installer="com.android.vending")
+        res = scanner.ScanResult(device={}, flags=[], apps=[store], extra_system=[],
+                                  has_baseline=False, deep_enabled=False)
+        ev = popups.Evidence(seconds=6, samples=3)
+        ev.focus["com.store.ads"] = 2
+        ev.focus["com.android.chrome"] = 3
+        hits = popups.apply_evidence(res, ev)
+        names = {a.package for a in hits}
+        self.assertIn("com.store.ads", names)
+        self.assertIn("com.android.chrome", names)
+        focus = next(r for r in store.reasons if r.key == "popup_focus")
+        self.assertGreaterEqual(focus.points, 4)
+        chrome = res.find("com.android.chrome")
+        self.assertIsNotNone(chrome)
+        self.assertGreaterEqual(chrome.score, 4)
+        self.assertTrue(chrome.has("outside_user_list"))
+        once = scanner.AppResult(package="com.store.once", installer="com.android.vending")
+        res.apps.append(once)
+        ev.focus["com.store.once"] = 1
+        popups.apply_evidence(res, ev)
+        self.assertEqual(next(r.points for r in once.reasons if r.key == "popup_focus"), 3)
+
+    def test_legacy_signatures_multiline_permissions_and_appops_opcodes(self):
+        text = ("  Package [com.evil] (x):\n"
+                "    signatures=PackageSignatures{5c4e8a1\n"
+                "    [d7f1f224]}\n"
+                "    runtime permissions:\n"
+                "      android.permission.READ_SMS:\n"
+                "        granted=true\n"
+                "        flags=[ USER_SET ]\n"
+                "      android.permission.CAMERA:\n"
+                "        granted=false\n"
+                "    installSource: installerPackageName=com.google.android.packageinstaller "
+                "initiatingPackageName=com.dropper.pdf originatingPackageName=com.android.chrome\n")
+        info = scanner.parse_dumpsys_packages(text, {"com.evil"})["com.evil"]
+        self.assertEqual(info["sigs"], ["d7f1f224"])
+        self.assertEqual(info["granted"], {"android.permission.READ_SMS"})
+        self.assertEqual(info["installer"], "com.google.android.packageinstaller")
+        self.assertEqual(info["initiating"], "com.dropper.pdf")
+        self.assertEqual(info["originating"], "com.android.chrome")
+        legacy = scanner.parse_dumpsys_packages(
+            "  Package [com.old] (x):\n    signatures=PackageSignatures{5c4e8a1 [aabbccdd]}\n",
+            {"com.old"})
+        self.assertEqual(legacy["com.old"]["sigs"], ["aabbccdd"])
+        ops = scanner.parse_appops(
+            "@@com.evil\nSYSTEM_ALERT_WINDOW (24): allow; time=+1s ago\n"
+            "Uid mode: REQUEST_INSTALL_PACKAGES (66): mode=allow\n"
+            "ACCESS_RESTRICTED_SETTINGS (95): deny\n")
+        self.assertEqual(ops["com.evil"]["SYSTEM_ALERT_WINDOW"], "allow")
+        self.assertEqual(ops["com.evil"]["REQUEST_INSTALL_PACKAGES"], "allow")
+        self.assertEqual(ops["com.evil"]["ACCESS_RESTRICTED_SETTINGS"], "deny")
+
+    def test_launcher_formats_and_failed_check_when_unreadable(self):
+        text = "activity: com.evil/.Main:\ncom.ok.app/.Main priority=0\n    com.keep/.Home\n"
+        self.assertEqual(scanner.parse_launcher(text), {"com.evil", "com.ok.app", "com.keep"})
+        self.assertFalse(scanner.launcher_is_untrusted(text, scanner.parse_launcher(text)))
+        self.assertTrue(scanner.launcher_is_untrusted("error: unknown command query-activities", set()))
+        os.environ["FAKE_LAUNCHER_TEXT"] = "error: unknown command query-activities"
+        res = scanner.scan_device(fake_adb("empty"), IOCS, {}, deep=False, log=lambda *_: None)
+        self.assertEqual(res.apps, [])
+        self.assertIn("ตรวจไอคอน", res.failed_checks)
+        self.assertTrue(res.incomplete)
+
+    def test_system_list_and_settings_failures_mark_scan_incomplete(self):
+        os.environ["FAKE_SYS_FAIL"] = "1"
+        res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        self.assertIn("ตรวจแอประบบ", res.failed_checks)
+        self.assertTrue(res.incomplete)
+        joined = " ".join(f.text for f in res.flags)
+        self.assertNotIn("ยังไม่มีรายการแอประบบอ้างอิง", joined)
+        os.environ.pop("FAKE_SYS_FAIL")
+        os.environ["FAKE_SETTING_FAIL"] = "adb_wifi_enabled"
+        res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        self.assertIn("ตรวจ Wireless debugging", res.failed_checks)
+        self.assertTrue(res.incomplete)
+        self.assertNotIn("Wireless debugging เปิดค้าง", " ".join(f.text for f in res.flags))
+        os.environ["FAKE_SETTING_FAIL"] = "package_verifier_user_consent"
+        res = scanner.scan_device(fake_adb("infected"), IOCS, {}, deep=False, log=lambda *_: None)
+        self.assertIn("ตรวจ Play Protect", res.failed_checks)
+        self.assertTrue(res.incomplete)
+        self.assertNotIn("Play Protect ถูกปิด", " ".join(f.text for f in res.flags))
+
+    def test_revoke_install_permission_uses_uid_and_accessibility_screen_checks_errors(self):
+        trace = Path(TMP_HOME) / "revoke-trace.txt"
+        if trace.exists():
+            trace.unlink()
+        os.environ["FAKE_TRACE"] = str(trace)
+        app = scanner.AppResult(package="com.dropper.pdf", installer="",
+                                appops={"REQUEST_INSTALL_PACKAGES": "allow", "SYSTEM_ALERT_WINDOW": "allow"})
+        msg = actions.revoke_risky(fake_adb("shop"), app)
+        self.assertIn("ติดตั้งแอปอื่น", msg.splitlines()[0])
+        logged = trace.read_text(encoding="utf-8")
+        self.assertIn("appops set --uid ", logged)
+        self.assertIn("REQUEST_INSTALL_PACKAGES deny", logged)
+
+        class Seq:
+            def __init__(self, outs):
+                self.outs = list(outs)
+
+            def shell(self, command, timeout=90):
+                return self.outs.pop(0)
+
+        self.assertIn("ตั้งค่า", actions.open_accessibility_settings(Seq([
+            "Error: Activity not started", "Starting: Intent { act=android.settings.SETTINGS }"])))
+        with self.assertRaises(AdbError) as cm:
+            actions.open_accessibility_settings(Seq([
+                "Error type 3", "Error: Activity class does not exist"]))
+        self.assertIn("ไม่สำเร็จ", str(cm.exception))
+
+    def test_dropper_is_named_from_install_source(self):
+        payload = scanner.AppResult(package="com.payload.bank", installer="com.google.android.packageinstaller",
+                                     initiating="com.dropper.pdf", originating="com.android.chrome")
+        dropper = scanner.AppResult(package="com.dropper.pdf", installer="com.android.vending")
+        scanner.attach_dropper_reasons([payload, dropper])
+        self.assertTrue(payload.has("installed_by"))
+        self.assertIn("com.dropper.pdf", next(r.text for r in payload.reasons if r.key == "installed_by"))
+        self.assertTrue(dropper.has("dropper_host"))
+        self.assertIn("com.payload.bank", next(r.text for r in dropper.reasons if r.key == "dropper_host"))
+        os.environ["FAKE_INITIATING"] = "com.dropper.pdf"
+        os.environ["FAKE_ORIGINATING"] = "com.android.chrome"
+        self.assertEqual(actions.installer_of(fake_adb("shop"), "com.quickloan.fastcash"), "com.dropper.pdf")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

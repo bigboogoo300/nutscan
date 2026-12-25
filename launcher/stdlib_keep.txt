@@ -32,6 +32,7 @@ functools
 genericpath
 gettext
 hashlib
+heapq
 html
 http
 importlib

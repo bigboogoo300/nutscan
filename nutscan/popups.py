@@ -193,10 +193,16 @@ def parse_usage_events(text):
 
 _BROWSER_NOTIF_PKG = re.compile(
     r"\bpkg=(com\.android\.chrome|com\.sec\.android\.app\.sbrowser|com\.brave\.browser|"
-    r"com\.opera\.browser|com\.microsoft\.emmx)\b",
+    r"com\.opera\.browser|com\.microsoft\.emmx|com\.heytap\.browser|com\.coloros\.browser|"
+    r"com\.nearme\.browser|com\.mi\.globalbrowser|com\.android\.browser|com\.vivo\.browser|"
+    r"com\.huawei\.browser|org\.mozilla\.firefox)\b",
     re.I,
 )
-_WEB_PUSH_HINT = re.compile(r"(?:sites|webapk|p#https?://|origin=https?://|https?://)", re.I)
+_WEB_PUSH_HINT = re.compile(
+    # ช่องแจ้งเตือนของเว็บ (Chrome/Samsung Internet: "sites", WebAPK) หรือ tag แบบ p#https:// ของเว็บพุช
+    # ไม่นับแค่มี "http" ในข้อความ เพราะการแจ้งเตือนทั่วไปของเบราว์เซอร์ (ดาวน์โหลด ฯลฯ) ก็มีลิงก์ได้
+    r"(?:mId='(?:sites|webapk)[^']*'|channel=(?:sites|webapk)|\btag=\S*p#https?://|\bwebapk)", re.I,
+)
 
 
 def parse_browser_notifications(text):
@@ -253,53 +259,76 @@ class LiveSnapshot:
     overlays: list = field(default_factory=list)
     browser_spam_count: int = 0
     candidates: list = field(default_factory=list)
+    serial: str = ""               # เครื่องที่จับภาพนี้ (adb serial) — ใช้กันจัดการผิดเครื่อง
+    hwserial: str = ""             # ro.serialno ของเครื่องที่จับภาพนี้
+    failed_checks: list = field(default_factory=list)
+
+
+def _adb_lost(err):
+    """มือถือหลุด / ยังไม่อนุญาต / ไม่ตอบ — ต้องแจ้งผู้ใช้ ไม่ใช่แกล้งว่าไม่พบอะไร"""
+    msg = str(err).lower()
+    return any(x in msg for x in ("offline", "no devices", "device not found", "unauthorized",
+                                  "หมดเวลา", "timed out", "closed", "ยังไม่ได้เลือกมือถือ", "ไม่พบ adb"))
+
+
+def _live_shell(adb, command, timeout, failed):
+    """เรียกคำสั่งตอนจับตัวการ: คำสั่งเสริมที่เครื่องไม่รองรับให้ข้ามและจดไว้ แต่มือถือหลุดให้โยนต่อ"""
+    try:
+        return adb.shell(command, timeout=timeout)
+    except AdbError as e:
+        if _adb_lost(e):
+            raise
+        parts = command.split()
+        failed.append(" ".join(parts[:2]) if parts[0] in ("dumpsys", "pm") else parts[0])
+        return None
 
 
 def capture_live_culprit(adb):
-    """จับตัวการที่กำลังเด้งอยู่บนหน้าจอมือถือ 'ตอนนี้' ทันที (ไม่ต้องรอสแกนทั้งเครื่องก่อน)"""
+    """จับตัวการที่กำลังเด้งอยู่บนหน้าจอมือถือ 'ตอนนี้' ทันที (ไม่ต้องรอสแกนทั้งเครื่องก่อน)
+
+    มือถือหลุด/ยังไม่อนุญาต/ไม่ตอบ → โยน AdbError (ไม่คืนผลว่างที่ดูเหมือน "ไม่พบแอปเด้ง")
+    ผลที่ได้จำเครื่องที่จับไว้ (serial + ro.serialno) เพื่อกันไปจัดการผิดเครื่องภายหลัง
+    """
+    failed = []
     skip = _skip_packages(adb)
     user_pkgs = set()
-    try:
-        out_u = adb.shell("pm list packages -3", timeout=25)
+    out_u = _live_shell(adb, "pm list packages -3", 25, failed)
+    if out_u:
         user_pkgs = {l.split(":", 1)[1].strip() for l in out_u.splitlines() if l.startswith("package:")}
-    except AdbError:
-        pass
     uid_map = {}
-    try:
-        uid_map = parse_uid_map(adb.shell("pm list packages -U", timeout=25))
-    except AdbError:
-        pass
+    out_uid = _live_shell(adb, "pm list packages -U", 25, failed)
+    if out_uid:
+        uid_map = parse_uid_map(out_uid)
 
     act_info = {"top_pkg": None, "top_act": "", "launchers": set(), "tasks": []}
-    try:
-        act_info = parse_top_activities(adb.shell("dumpsys activity activities", timeout=30))
-    except AdbError:
-        pass
+    act_out = _live_shell(adb, "dumpsys activity activities", 30, failed)
+    if act_out:
+        act_info = parse_top_activities(act_out)
 
     win_info = {"overlay": set(), "focus": None}
-    try:
-        win_info = parse_windows(adb.shell("dumpsys window windows", timeout=30))
-    except AdbError:
-        pass
+    win_out = _live_shell(adb, "dumpsys window windows", 30, failed)
+    if win_out:
+        win_info = parse_windows(win_out)
 
     log_events = []
-    try:
-        log_out = adb.shell("logcat -d -t 250 -v time ActivityTaskManager:I ActivityManager:I *:S", timeout=20)
+    log_out = _live_shell(adb, "logcat -d -t 250 -v time ActivityTaskManager:I ActivityManager:I *:S", 20, failed)
+    if log_out:
         log_events = parse_logcat_launches(log_out, uid_map)
-    except AdbError:
-        pass
 
     usage = {}
-    try:
-        usage = parse_usage_events(adb.shell("dumpsys usagestats", timeout=35))
-    except AdbError:
-        pass
+    usage_out = _live_shell(adb, "dumpsys usagestats", 35, failed)
+    if usage_out:
+        usage = parse_usage_events(usage_out)
 
     browser_spam = 0
-    try:
-        browser_spam = parse_browser_notifications(adb.shell("dumpsys notification --noredact", timeout=20))
-    except AdbError:
-        pass
+    notif_out = _live_shell(adb, "dumpsys notification --noredact", 20, failed)
+    if notif_out:
+        browser_spam = parse_browser_notifications(notif_out)
+
+    if len(failed) >= 7:
+        raise AdbError("อ่านข้อมูลจากมือถือไม่ได้เลย (คำสั่งตรวจไม่สำเร็จทั้งหมด)\n"
+                       "→ ตรวจสาย/การเชื่อมต่อ ปลดล็อกมือถือ แล้วลองกดจับอีกครั้ง")
+    hwserial = adb.prop("ro.serialno")
 
     top_pkg = act_info["top_pkg"] or win_info["focus"] or ""
     top_act = act_info["top_act"] or ""
@@ -356,6 +385,7 @@ def capture_live_culprit(adb):
     return LiveSnapshot(
         top_pkg=top_pkg, top_act=top_act, overlays=overlays,
         browser_spam_count=browser_spam, candidates=ranked,
+        serial=getattr(adb, "serial", "") or "", hwserial=hwserial or "", failed_checks=failed,
     )
 
 

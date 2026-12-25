@@ -27,10 +27,13 @@ class FakeAdb:
     def setting(self, ns, key):
         return self.shell("settings get %s %s" % (ns, key))
 
+    def prop(self, name):
+        return self.shell("getprop " + name).strip()
+
 
 class TestNutScanV23(unittest.TestCase):
     def test_config_assets_and_offline_ioc(self):
-        self.assertEqual(config.APP_VERSION, "2.3.1")
+        self.assertEqual(config.APP_VERSION, "2.3.6")
         self.assertNotIn("WRITE_SETTINGS", config.APPOPS_CHECKED)
         self.assertTrue(config.ICON_ICO.is_file())
         self.assertTrue(config.ICON_PNG.is_file())
@@ -194,7 +197,6 @@ class TestNutScanV23(unittest.TestCase):
 
     def test_gui_smoke_and_live_window(self):
         import tkinter as tk
-        from PIL import Image
         from nutscan import gui
 
         root = tk.Tk()
@@ -214,7 +216,7 @@ class TestNutScanV23(unittest.TestCase):
             app.fill_tree()
             self.assertEqual(len(app.tree.get_children()), 2)
             app._sort_by("ติดตั้งเมื่อ")
-            self.assertEqual(app.tree.item(app.tree.get_children()[0], "values")[2], "com.newer.adware")
+            self.assertEqual(app.tree.item(app.tree.get_children()[0], "values")[3], "com.newer.adware")
 
             snap = popups.LiveSnapshot(
                 top_pkg="com.android.chrome",
@@ -224,9 +226,8 @@ class TestNutScanV23(unittest.TestCase):
             )
             app._show_live_culprit_window(snap)
             app.about_window()
-            buf = io.BytesIO()
-            Image.new("RGB", (1080, 2400), (11, 110, 79)).save(buf, format="PNG")
-            photo = screen_mirror.make_photo(buf.getvalue(), 5, tk.PhotoImage, box=(220, 430))
+            # สร้าง PNG ด้วยไลบรารีมาตรฐาน (ไม่ต้องใช้ Pillow ซึ่งเป็นตัวเลือกเสริม)
+            photo = screen_mirror.make_photo(_png_bytes(1080, 2400), 5, tk.PhotoImage, box=(220, 430))
             self.assertLessEqual(photo.width(), 220)
             root.update_idletasks()
             app._on_close()
@@ -236,6 +237,18 @@ class TestNutScanV23(unittest.TestCase):
             except tk.TclError:
                 pass
 
+
+
+def _png_bytes(width, height, rgb=(11, 110, 79)):
+    import struct
+    import zlib
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 if __name__ == "__main__":
     unittest.main()

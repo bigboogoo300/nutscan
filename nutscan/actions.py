@@ -88,16 +88,54 @@ def list_users(adb):
     raise AdbError("อ่านรายชื่อผู้ใช้ในเครื่องไม่ได้: คำสั่งไม่ตอบรายชื่อ")
 
 
-def is_installed(adb, pkg, user=None):
-    """ตรวจจริงว่าแอปยังอยู่ (pm path) — คำสั่งพังให้ยกข้อผิดพลาด ไม่ใช่ตอบว่าไม่มีแอป"""
-    cmd = "pm path %s%s" % (("--user %d " % user) if user is not None else "", check_pkg(pkg))
+def _pm_problem(text):
+    low = (text or "").lower()
+    return any(x in low for x in ("exception", "denied", "error", "unknown user", "not running",
+                                  "unknown command", "can't find service"))
+
+
+def _listed_for_user(adb, pkg, user):
+    """ยืนยันด้วย pm list packages ว่ามี package:<pkg> ตรงตัวหรือไม่ — อ่านไม่ได้ให้ยกข้อผิดพลาด"""
+    cmd = "pm list packages%s %s" % ((" --user %d" % user) if user is not None else "", pkg)
+    who = "ผู้ใช้ %d" % user if user is not None else "ผู้ใช้ปัจจุบัน"
     try:
-        return "package:" in adb.shell(cmd, timeout=20)
+        out = adb.shell(cmd, timeout=20)
     except AdbError as e:
         if _is_offline(e):
             raise
-        who = "ผู้ใช้ %d" % user if user is not None else "ผู้ใช้ปัจจุบัน"
-        raise AdbError("ตรวจไม่ไดว่า %s ยังติดตั้งอยู่หรือไม่ (%s): %s" % (pkg, who, e))
+        raise AdbError("ตรวจไม่ได้ว่า %s ยังติดตั้งอยู่หรือไม่ (%s): %s" % (pkg, who, e))
+    if _pm_problem(out):
+        raise AdbError("ตรวจไม่ได้ว่า %s ยังติดตั้งอยู่หรือไม่ (%s): %s" % (pkg, who, out.strip()[:120]))
+    names = {l.split(":", 1)[1].strip() for l in (out or "").splitlines() if l.startswith("package:")}
+    return pkg in names
+
+
+def is_installed(adb, pkg, user=None):
+    """ตรวจจริงว่าแอปยังอยู่ (pm path) — คำสั่งพังให้ยกข้อผิดพลาด ไม่ใช่ตอบว่าไม่มีแอป
+
+    Android 10-16 / ColorOS: pm path ของแอปที่ไม่มีแล้ว จบด้วย exit 1 และไม่มีข้อความ
+    ซึ่ง adb.shell แปลงเป็น AdbError — กรณีนี้ยืนยันซ้ำด้วย pm list packages
+    """
+    pkg = check_pkg(pkg)
+    cmd = "pm path %s%s" % (("--user %d " % user) if user is not None else "", pkg)
+    who = "ผู้ใช้ %d" % user if user is not None else "ผู้ใช้ปัจจุบัน"
+    try:
+        out = adb.shell(cmd, timeout=20)
+    except AdbError as e:
+        if _is_offline(e):
+            raise
+        msg = str(e)
+        if _pm_problem(msg) and "exit code" not in msg.lower():
+            raise AdbError("ตรวจไม่ได้ว่า %s ยังติดตั้งอยู่หรือไม่ (%s): %s" % (pkg, who, msg))
+        # exit 1 ไม่มีข้อความ / ไม่พบแพ็กเกจ → ตรวจซ้ำด้วยรายชื่อแพ็กเกจ
+        return _listed_for_user(adb, pkg, user)
+    if "package:" in out:
+        return True
+    if _pm_problem(out):
+        raise AdbError("ตรวจไม่ได้ว่า %s ยังติดตั้งอยู่หรือไม่ (%s): %s" % (pkg, who, out.strip()[:120]))
+    if not (out or "").strip():
+        return False
+    return _listed_for_user(adb, pkg, user)
 
 
 def installer_of(adb, pkg):
@@ -328,11 +366,61 @@ def uninstall_app(adb, pkg):
     return msg + ("\n" + "\n".join(notes) if notes else "")
 
 
+def _disabled_for_user(adb, pkg, uid):
+    """แอปนี้ถูกปิดใช้งานสำหรับผู้ใช้นี้หรือไม่ (pm list packages -d --user) — อ่านไม่ได้ให้ยกข้อผิดพลาด"""
+    try:
+        out = adb.shell("pm list packages -d --user %d" % uid, timeout=30)
+    except AdbError as e:
+        if _is_offline(e):
+            raise
+        raise AdbError("ตรวจไม่ได้ว่า %s ถูกปิดใช้งานหรือยัง (ผู้ใช้ %d): %s" % (pkg, uid, e))
+    low = (out or "").lower()
+    if any(x in low for x in ("error", "exception", "denied", "unknown")):
+        raise AdbError("ตรวจไม่ได้ว่า %s ถูกปิดใช้งานหรือยัง (ผู้ใช้ %d): %s" % (pkg, uid, out.strip()[:120]))
+    return pkg in {l.split(":", 1)[1].strip() for l in out.splitlines() if l.startswith("package:")}
+
+
 def disable_app(adb, pkg):
-    out = adb.shell("pm disable-user --user 0 %s" % check_pkg(pkg))
-    if "disabled" not in out.lower():
-        raise AdbError("ปิดใช้งานไม่สำเร็จ: " + out.strip())
-    return "ปิดใช้งาน %s แล้ว" % pkg
+    """ปิดใช้งานแอปทุกผู้ใช้ที่มีแอปนี้ (รวมพื้นที่ที่สอง/Secure Folder/โปรไฟล์งาน) แล้วตรวจซ้ำว่าปิดจริง"""
+    check_pkg(pkg)
+    users = _require_users(adb)
+    targets, unknown = [], []
+    for uid, name in users:
+        try:
+            if is_installed(adb, pkg, uid):
+                targets.append((uid, name))
+        except AdbError as e:
+            if _is_offline(e):
+                raise
+            unknown.append(uid)
+    if unknown:
+        raise AdbError("ตรวจไม่ได้ว่า %s ติดตั้งอยู่ในผู้ใช้ %s หรือไม่ — ยังไม่ได้ปิดใช้งาน"
+                       % (pkg, ", ".join(map(str, unknown))))
+    if not targets:
+        raise AdbError("ไม่พบ %s ในเครื่อง (ทุกผู้ใช้) — ปิดใช้งานไม่ได้" % pkg)
+    failed = []
+    for uid, _name in targets:
+        out = _try(lambda uid=uid: adb.shell("pm disable-user --user %d %s" % (uid, pkg), timeout=30))
+        if "disabled" not in (out or "").lower():
+            failed.append("ผู้ใช้ %d: %s" % (uid, (out or "").strip()[:100] or "ไม่มีการตอบกลับ"))
+    not_disabled, unverified = [], []
+    for uid, _name in targets:
+        try:
+            if not _disabled_for_user(adb, pkg, uid):
+                not_disabled.append(uid)
+        except AdbError as e:
+            if _is_offline(e):
+                raise
+            unverified.append(uid)
+    if unverified:
+        raise AdbError("สั่งปิดใช้งาน %s แล้ว แต่ตรวจซ้ำไม่ได้ (ผู้ใช้ %s) — ห้ามสรุปว่าปิดสำเร็จ"
+                       % (pkg, ", ".join(map(str, unverified))))
+    if not_disabled:
+        raise AdbError("ปิดใช้งาน %s ไม่สำเร็จ (ผู้ใช้ %s ยังเปิดใช้งานอยู่)%s"
+                       % (pkg, ", ".join(map(str, not_disabled)),
+                          ("\n" + "\n".join(failed)) if failed else ""))
+    where = ", ".join("%s (ผู้ใช้ %d)" % (n or "พื้นที่อื่น", u) if u else "ผู้ใช้หลัก (ผู้ใช้ 0)" for u, n in targets)
+    return "ปิดใช้งาน %s แล้ว — ตรวจซ้ำแล้วว่าปิดจริง: %s" % (pkg, where)
 
 
 def list_disabled(adb):
@@ -387,6 +475,79 @@ def revoke_risky(adb, app):
     if failed:
         msg += "\nถอนไม่ได้: " + ", ".join(failed)
     return msg
+
+
+_COMP_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+)/(\.?[A-Za-z0-9_.$]+)$")
+_OFFLINE_WORDS = ("offline", "unauthorized", "no devices", "not found", "device still connecting",
+                  "closed", "protocol fault", "connection reset")
+
+
+def _looks_offline(err):
+    low = str(err).lower()
+    return any(w in low for w in _OFFLINE_WORDS)
+
+
+def _launch_shell(adb, command, timeout=30):
+    """รันคำสั่ง — ข้อผิดพลาดที่มือถือตอบกลับมา (คำสั่งไม่รองรับ) คืนเป็นข้อความ
+    แต่ถ้ามือถือหลุด/ยังไม่อนุญาต ให้ส่ง AdbError ต่อขึ้นไป"""
+    try:
+        return adb.shell(command, timeout=timeout) or ""
+    except AdbError as e:
+        if _looks_offline(e):
+            raise
+        return "Error: " + str(e)
+
+
+def launch_app(adb, pkg):
+    """เปิดแอปที่เลือกบนมือถือ (เหมือนแตะไอคอนแอป)
+
+    คืน dict: ok, component, method, hidden_or_no_launcher, message (ภาษาไทย)
+    """
+    pkg = check_pkg(pkg)
+    res = {"ok": False, "component": "", "method": "", "hidden_or_no_launcher": False, "message": ""}
+    no_launcher_msg = ("แอป %s ไม่มีไอคอนให้เปิด (อาจซ่อนไอคอนไว้ หรือไม่มีหน้าเปิดแอป) "
+                       "→ เปิดหน้าข้อมูลแอปในตั้งค่าแทน เพื่อดู/บังคับหยุด/ถอนแอปนี้ได้" % pkg)
+    comp = ""
+    unsupported = False
+    out = _launch_shell(adb, "cmd package resolve-activity --brief -c android.intent.category.LAUNCHER %s" % pkg)
+    low = out.lower()
+    if any(w in low for w in ("unknown command", "can't find service", "not found", "no shell command")):
+        unsupported = True
+    else:
+        for line in out.splitlines():
+            line = line.strip().strip("'")
+            m = _COMP_RE.match(line)
+            if m and m.group(1) == pkg:
+                comp = line
+    if comp:
+        start = _launch_shell(adb, "am start -n " + shlex.quote(comp))
+        slow = start.lower()
+        if not any(w in start for w in ("Error", "Exception")) and "does not exist" not in slow:
+            res.update(ok=True, component=comp, method="am start",
+                       message="เปิดแอป %s บนมือถือแล้ว — ดูหน้าจอมือถือในโปรแกรมได้เลย" % pkg)
+            return res
+        if "does not exist" in slow or "unable to resolve" in slow or "not exported" in slow:
+            res.update(component=comp, method="am start", hidden_or_no_launcher=True, message=no_launcher_msg)
+            return res
+        unsupported = True   # ลอง monkey อีกทาง
+    elif not unsupported and "no activity found" not in low and out.strip() and "/" in out:
+        unsupported = True   # ผลแปลก ๆ อ่านไม่ได้ → ลอง monkey
+    elif not unsupported:
+        # resolve-activity ทำงานได้แต่ไม่พบหน้าเปิดแอป = ไม่มีไอคอน/ซ่อนไอคอน
+        res.update(method="resolve-activity", hidden_or_no_launcher=True, message=no_launcher_msg)
+        return res
+
+    mk = _launch_shell(adb, "monkey -p %s -c android.intent.category.LAUNCHER 1" % pkg, timeout=40)
+    mlow = mk.lower()
+    res["method"] = "monkey"
+    if "no activities found" in mlow:
+        res.update(hidden_or_no_launcher=True, message=no_launcher_msg)
+        return res
+    if "events injected: 1" in mlow and "aborted" not in mlow:
+        res.update(ok=True, component=comp, message="เปิดแอป %s บนมือถือแล้ว — ดูหน้าจอมือถือในโปรแกรมได้เลย" % pkg)
+        return res
+    res["message"] = "เปิดแอป %s ไม่สำเร็จ: %s" % (pkg, (mk.strip().splitlines() or ["ไม่ทราบสาเหตุ"])[-1][:150])
+    return res
 
 
 def open_app_info(adb, pkg):

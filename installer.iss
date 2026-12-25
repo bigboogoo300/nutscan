@@ -1,10 +1,10 @@
 ; ======================================================
-;  ตัวติดตั้ง NutScan Antivirus v2.3.1 (Inno Setup 6)
+;  ตัวติดตั้ง NutScan Antivirus v2.3.6 (Inno Setup 6)
 ; ======================================================
 
 #define MyAppName "NutScan"
 #define MyAppDisplay "NutScan Antivirus"
-#define MyAppVersion "2.3.1"
+#define MyAppVersion "2.3.6"
 #define MyAppExe "NutScan.exe"
 
 [Setup]
@@ -18,7 +18,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=installer_out
-OutputBaseFilename=NutScan-Setup-v2.3.1
+OutputBaseFilename=NutScan-Setup-v2.3.6
 SetupIconFile=assets\nutscan.ico
 Compression=lzma2/max
 SolidCompression=yes

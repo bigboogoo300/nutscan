@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "NutScan"
-APP_VERSION = "2.3.1"
+APP_VERSION = "2.3.6"
 USER_AGENT = "nutscan/" + APP_VERSION
 
 if getattr(sys, "frozen", False):          # รันจากไฟล์ .exe (PyInstaller) → เก็บข้อมูลข้างไฟล์ .exe
@@ -43,6 +43,7 @@ ASSETS_DIR = BUNDLE_DIR / "assets"
 ICON_ICO = ASSETS_DIR / "nutscan.ico"
 ICON_PNG = ASSETS_DIR / "nutscan.png"
 IOC_SEED = ASSETS_DIR / "ioc_seed.yaml"
+KNOWN_ADWARE = ASSETS_DIR / "known_adware.txt"
 DATA_DIR = HOME_DIR / "data"
 REPORT_DIR = HOME_DIR / "reports"
 EVIDENCE_DIR = HOME_DIR / "evidence"          # ไฟล์ APK ที่ดึงมาเป็นหลักฐาน
@@ -100,6 +101,15 @@ WEIGHTS = {
     "adware_combo": 3,           # ชุดพฤติกรรมแอดแวร์ (ซ่อนไอคอน/แอปเครื่องมือ + สิทธิ์เด้ง/รันเบื้องหลัง)
     "secondary_user": 3,         # ติดตั้งซ่อนในผู้ใช้ที่ 2 (Dual App / Second Space / โปรไฟล์งาน)
     "oem_adware": 4,             # แอประบบโฆษณาแถมจากเครื่อง/ค่ายมือถือ
+    # กฎเพิ่มเติม v2.3.3 (แอปขยะ/PDF แปลก ๆ ที่เห็นบนจอแต่ไม่ขึ้นในรายชื่อ)
+    "sideload_junk_tool": 2,     # แอป PDF/อ่านเอกสาร/ล้างเครื่อง/บูสต์ ที่ลงนอกสโตร์ (รวมกับ sideload = น่าสงสัย)
+    "store_junk_signals": 0,     # แอปเครื่องมือจากสโตร์ที่มีสัญญาณแอดแวร์ — เติมให้ถึงระดับน่าสงสัย
+    "webapk": 4,                 # เว็บแอป/ไอคอนลัดที่เบราว์เซอร์ติดตั้ง (WebAPK)
+    "extra_system": 4,           # แอประบบที่ไม่มีในเครื่องสะอาดรุ่นเดียวกัน
+    "known_adware": 4,           # ชื่อแพ็กเกจเคยถูกรายงานในแคมเปญแอดแวร์ (Vapor/IconAds/Anatsa)
+    "burst_install": 2,          # แอป PDF/ล้างเครื่องหลายตัวลงวันเดียวกัน
+    "junk_tool": 0,
+    "signal_tool": 0,           # แอประบบที่ไม่มีในเครื่องสะอาดรุ่นเดียวกัน
 }
 
 LEVEL_DANGER = "อันตราย"
@@ -155,6 +165,37 @@ COMMON_FILE_SOURCES = {
     "com.oneplus.filemanager", "com.vivo.filemanager", "com.huawei.hidisk",
 }
 
+# แอปอ่านเอกสาร/จัดการไฟล์/ออฟฟิศตัวจริงจากสโตร์ (ไม่ถือเป็นแอป PDF/เครื่องมือขยะ)
+KNOWN_LEGIT_UTILITY_APPS = {
+    "com.piriform.ccleaner", "com.google.android.apps.fitness", "com.sec.android.app.shealth",
+    "com.adobe.reader", "com.adobe.scan.android", "com.google.android.apps.docs",
+    "com.google.android.apps.docs.editors.docs", "com.google.android.apps.docs.editors.sheets",
+    "com.google.android.apps.docs.editors.slides", "com.google.android.apps.nbu.files",
+    "com.microsoft.office.officehubrow", "com.microsoft.office.word", "com.microsoft.office.excel",
+    "com.microsoft.office.powerpoint", "com.microsoft.office.outlook", "com.microsoft.skydrive",
+    "cn.wps.moffice_eng", "com.sec.android.app.myfiles", "com.samsung.android.app.notes",
+    "com.samsung.android.app.notes.addons", "com.google.android.keep",
+}
+
+# แอประบบ/แอปแถมจากโรงงานของ OPPO / OnePlus / realme (ColorOS) ที่โผล่ใน pm list -3 หลังอัปเดต
+# และมักไม่มีไอคอนหรือได้สิทธิ์พิเศษตามปกติ — ยกเว้นให้เฉพาะชื่อแพ็กเกจที่รู้แน่ (ตัวปลอมชื่ออื่นยังโดนตรวจ)
+OEM_FACTORY_APPS = {
+    "com.coloros.backuprestore", "com.oneplus.brickmode", "com.coloros.relax", "com.coloros.note",
+    "com.coloros.onekeylockscreen", "com.coloros.filemanager", "com.coloros.calculator",
+    "com.coloros.compass", "com.coloros.soundrecorder", "com.coloros.weather2", "com.coloros.alarmclock",
+    "com.oplus.backuprestore", "com.oplus.note", "com.oplus.filemanager", "com.oneplus.filemanager",
+    "com.oneplus.note", "com.oplus.games", "com.coloros.gamespace", "com.heytap.themestore",
+}
+
+# คำนำหน้าแพ็กเกจของผู้ผลิต — ใช้ยกเว้นเฉพาะเมื่อแอปมาจากสโตร์/ตัวติดตั้งทางการของผู้ผลิต
+OEM_PACKAGE_PREFIXES = ("com.coloros.", "com.oneplus.", "com.oplus.", "com.heytap.", "com.oppo.", "com.realme.",
+                        "com.miui.", "com.xiaomi.", "com.vivo.", "com.iqoo.", "com.huawei.", "com.hihonor.",
+                        "com.transsion.", "com.samsung.", "com.sec.android.")
+
+# ผู้พัฒนาแอปอ่าน PDF/ความปลอดภัยตัวจริง
+KNOWN_SECURITY_VENDORS = ("kaspersky", "eset", "bitdefender", "malwarebytes", "avast", "avg.", "norton", "mcafee",
+                          "foxit", "wps", "xodo")
+
 # แอปบริการหลักของ Google/ระบบที่ปกติไม่มีไอคอนบนหน้าจอ (ไม่ต้องเตือนว่าซ่อนตัวเมื่อลงจากสโตร์)
 SAFE_HIDDEN_HELPERS = {
     "com.google.android.safetycore", "com.google.android.contactkeys", "com.google.ar.core",
@@ -175,6 +216,7 @@ WELL_KNOWN_STORE_APPS = {
     "com.spotify.music", "com.netflix.mediaclient", "com.openai.chatgpt", "com.anthropic.claude",
     "com.microsoft.teams", "com.microsoft.office.outlook", "us.zoom.videomeetings",
     "com.discord", "com.twitter.android", "com.truecaller",
+    "gogolook.callgogolook2",   # Whoscall (แอปเช็กเบอร์ที่คนไทยใช้ทั่วไป)
 }
 
 # แอประบบโฆษณาแถมจากเครื่อง/ค่ายมือถือที่มักยิงโฆษณาหรือแอบลงแอปเอง

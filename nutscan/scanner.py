@@ -12,8 +12,8 @@ from .adb import AdbError, check_pkg
 from .apkinfo import analyze_apk
 from .config import (ACCESSIBILITY_TOOLS, AOSP_TEST_KEY_HASHCODES, APPOPS_CHECKED, CACHE_DIR,
                      COMMON_FILE_SOURCES, DEEP_CHECK_MAX_APPS, DEEP_CHECK_MIN_SCORE, GENERIC_INSTALLERS,
-                     IMPERSONATION_EXACT, IMPERSONATION_SUBSTR, INSTALLER_LABELS, KNOWN_SMS_APPS, LEVEL_DANGER,
-                     LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER, LEVEL_SUSPECT, MIN_SUPPORTED_SDK, OEM_ADWARE_PREFIXES,
+                     IMPERSONATION_EXACT, IMPERSONATION_SUBSTR, INSTALLER_LABELS, KNOWN_LEGIT_UTILITY_APPS, KNOWN_ADWARE, KNOWN_SECURITY_VENDORS, KNOWN_SMS_APPS, LEVEL_DANGER,
+                     LEVEL_HIGH, LEVEL_OK, LEVEL_ORDER, LEVEL_SUSPECT, MIN_SUPPORTED_SDK, OEM_ADWARE_PREFIXES, OEM_FACTORY_APPS, OEM_PACKAGE_PREFIXES,
                      PATCH_MAX_AGE_DAYS, SAFE_HIDDEN_HELPERS, SHOWN_PERMS, SMS_PERMS, THRESHOLD_HIGH,
                      THRESHOLD_SUSPECT, TRUSTED_INSTALLERS, WEIGHTS, WELL_KNOWN_STORE_APPS)
 from .reference import compare_baseline
@@ -503,23 +503,48 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
     pm = read_user_packages(adb, failures, log)
     # ตรวจแอปในผู้ใช้ที่ 2 (Dual App / Second Space / โปรไฟล์งาน / Secure Folder)
     secondary_users = {}
+
+    def _sec_failed(label):
+        if label not in failures:
+            failures.append(label)
+        log("⚠ %s ไม่ได้ — แอปที่ซ่อนในผู้ใช้อื่นอาจไม่ถูกตรวจ จึงถือว่าสแกนไม่ครบ" % label)
+
     try:
         u_out = adb.shell("pm list users", timeout=20)
-        for m_u in re.finditer(r"UserInfo\{(\d+):([^:}]*)", u_out):
-            uid = int(m_u.group(1))
+    except AdbError as e:
+        if _offline(e):
+            raise
+        u_out = None
+        _sec_failed("ตรวจผู้ใช้อื่นในเครื่อง")
+    if u_out is not None:
+        users_found = re.findall(r"UserInfo\{(\d+):([^:}]*)", u_out)
+        if not users_found:
+            # ไม่มีรายชื่อผู้ใช้เลย (แม้แต่ผู้ใช้ 0) = อ่านไม่ได้ ไม่ใช่ "มีผู้ใช้เดียว"
+            _sec_failed("ตรวจผู้ใช้อื่นในเครื่อง")
+        for uid_s, uname in users_found:
+            uid = int(uid_s)
             if uid == 0:
                 continue
+            label = "ตรวจแอปในผู้ใช้ %d" % uid
             try:
                 sec_raw = adb.shell("pm list packages -3 --user %d -i" % uid, timeout=40)
-                sec_pm = parse_pm_list(sec_raw) or parse_pm_list(adb.shell("pm list packages -3 --user %d" % uid, timeout=40))
-                for spkg, sinst in sec_pm.items():
-                    if spkg not in pm:
-                        pm[spkg] = sinst
-                        secondary_users.setdefault(spkg, []).append((uid, m_u.group(2).strip()))
-            except AdbError:
-                pass
-    except AdbError:
-        pass
+                sec_pm = parse_pm_list(sec_raw)
+                if not sec_pm:
+                    sec_raw2 = adb.shell("pm list packages -3 --user %d" % uid, timeout=40)
+                    sec_pm = parse_pm_list(sec_raw2)
+                    if not sec_pm and _looks_like_pm_error(sec_raw + "\n" + sec_raw2):
+                        _sec_failed(label)
+                        continue
+            except AdbError as e:
+                if _offline(e):
+                    raise
+                _sec_failed(label)
+                continue
+            for spkg, sinst in sec_pm.items():
+                # แอปที่อยู่ในผู้ใช้ 0 ด้วยก็ยังต้องติดป้ายว่ามีสำเนาในผู้ใช้อื่น
+                secondary_users.setdefault(spkg, []).append((uid, uname.strip()))
+                if spkg not in pm:
+                    pm[spkg] = sinst
     log("พบแอปที่ติดตั้งเอง %d แอป%s" % (len(pm), (" (รวมผู้ใช้ที่ 2: %d)" % len(secondary_users)) if secondary_users else ""))
     pkgs = [p for p in pm if check_pkg_ok(p)]
 
@@ -596,6 +621,16 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
                 oad = AppResult(package=spkg, installer="ระบบ/ค่ายมือถือ")
                 oad.add("oem_adware", "แอประบบโฆษณาแถมจากเครื่อง/ค่ายมือถือ (มักเด้งโฆษณาหรือแอบลงแอปเอง — ปิดใช้งานได้)")
                 apps.append(oad)
+    # แอประบบที่ไม่อยู่ในเครื่องสะอาดรุ่นเดียวกัน — แสดงเป็นแถวให้ช่างตรวจ/ปิดใช้งานได้ (ไม่ใช่แค่ข้อความธง)
+    seen_pkgs = {a.package for a in apps}
+    for xpkg in extra_system or []:
+        if xpkg in seen_pkgs or not check_pkg_ok(xpkg):
+            continue
+        xs = AppResult(package=xpkg, installer="ระบบ/ค่ายมือถือ")
+        xs.add("extra_system", "แอประบบที่ไม่มีในเครื่องสะอาดรุ่นเดียวกัน — ตรวจว่าเป็นแอปแถม/โฆษณาหรือไม่ "
+                               "(เป็นแอประบบ แนะนำปิดใช้งานแทนการถอน)")
+        apps.append(xs)
+        seen_pkgs.add(xpkg)
     attach_dropper_reasons(apps)
 
     if deep:
@@ -620,9 +655,27 @@ def scan_device(adb, iocs, official_db, deep=True, progress=None, log=print):
                                            "ต่อสายใหม่แล้วสแกนซ้ำ ห้ามใช้ผลนี้สรุปว่าเครื่องปลอดภัย"
                                            % ", ".join(failures)))
     step(100, "สแกนเสร็จ")
+    # แอป PDF/ล้างเครื่อง/เครื่องมือหลายตัวที่ลงวันเดียวกัน (รูปแบบถูกกดติดตั้งจากโฆษณา)
+    by_day = {}
+    for a in apps:
+        day = (a.first_install or "")[:10]
+        if len(day) == 10 and (is_junk_tool(a.package) or a.has("junk_tool") or a.has("known_adware")) \
+                and a.package not in OEM_FACTORY_APPS and a.package not in KNOWN_LEGIT_UTILITY_APPS \
+                and not a.package.lower().startswith(("com.google.", "com.samsung.", "com.sec.", "com.adobe.", "com.microsoft.")):
+            by_day.setdefault(day, []).append(a)
+    for day, group in by_day.items():
+        if len(group) >= 2:
+            for a in group:
+                a.add("burst_install", "ลงพร้อมกันหลายตัวในวันเดียวกัน %s (%d แอป) — รูปแบบแอปขยะ/แอดแวร์ที่ถูกกดติดตั้งจากโฆษณา"
+                      % (day, len(group)))
     apps.sort(key=lambda a: (LEVEL_ORDER[a.level], -a.score, a.package))
     return ScanResult(device=device, flags=flags, apps=apps, extra_system=extra_system,
                       has_baseline=has_baseline, deep_enabled=deep, failed_checks=failures)
+
+
+def _looks_like_pm_error(text):
+    low = (text or "").lower()
+    return any(x in low for x in ("error", "exception", "denied", "unknown command", "failure"))
 
 
 def _offline(msg):
@@ -734,6 +787,100 @@ def score_app(app, iocs, official_db, admins, acc, notif, sms_default, ime, laun
     others = [SHOWN_PERMS[p] for p in app.granted if p not in SMS_PERMS]
     if others:
         app.note("perms", "สิทธิ์อื่นที่ได้รับ: " + ", ".join(others))
+    # ---- v2.3.3: แอปขยะ/PDF/ล้างเครื่อง ที่ช่างเห็นบนจอแต่มักได้คะแนนต่ำจนถูกซ่อน ----
+    low = pkg.lower()
+    oem_factory = pkg in OEM_FACTORY_APPS
+    oem_from_store = app.from_store and low.startswith(OEM_PACKAGE_PREFIXES)
+    if oem_factory and not app.ioc_name and not app.has("official_modified"):
+        # แอประบบของ OPPO/OnePlus ที่อัปเดตแล้วขึ้นในรายการแอปผู้ใช้ — ไม่ใช่แอปที่ลูกค้าลงเอง
+        for r in app.reasons:
+            if r.points and r.key in OEM_FACTORY_SOFT_REASONS:
+                r.points = 0
+        app.note("oem_factory", "แอประบบ/แอปแถมจากโรงงานของเครื่อง (OPPO/OnePlus/ColorOS)")
+    legit_known = (bool(official) or pkg in WELL_KNOWN_STORE_APPS or pkg in KNOWN_LEGIT_UTILITY_APPS
+                   or oem_factory or oem_from_store or any(v in low for v in KNOWN_SECURITY_VENDORS)
+                   or low.startswith(("com.google.", "com.android.", "com.samsung.", "com.sec.", "com.microsoft.",
+                                      "com.adobe.")))
+    if low.startswith(WEBAPK_PREFIXES) or ".webapk." in low:
+        app.add("webapk", "เว็บแอป / ไอคอนลัดจากเบราว์เซอร์ (WebAPK) — ถ้าไม่รู้จักเว็บนี้หรือเด้งโฆษณา ให้ถอนออกได้",
+                max(0, THRESHOLD_SUSPECT - app.score))
+    known_adware = load_known_adware()
+    if pkg in known_adware and not app.ioc_name:
+        camp = known_adware[pkg]
+        anatsa = "Anatsa" in camp
+        app.add("known_adware", ("เคยถูกรายงานเป็นแอปอ่านเอกสารปลอมที่แอบโหลดมัลแวร์ Anatsa (%s) — แนะนำให้ถอนออก" % camp) if anatsa else
+                "เคยถูกรายงานในแคมเปญแอดแวร์ (%s — Vapor/Bitdefender, IconAds/HUMAN; stoppopups.app) "
+                "— อาจเป็นเวอร์ชันอื่นหรือชื่อซ้ำ แนะนำให้ตรวจสอบ/ถอนออก" % (camp or "แคมเปญแอดแวร์"),
+                max(4 if not anatsa else 8, 0) if app.score < (8 if anatsa else 4) else 0)
+        if app.score < (8 if anatsa else 4):
+            app.add("known_adware_boost", "", (8 if anatsa else 4) - app.score)
+    if not legit_known and is_signal_tool(pkg) and not is_junk_tool(pkg) and app.score < THRESHOLD_SUSPECT:
+        signals = [k for k in ("overlay", "full_screen_intent", "usage_stats", "battery_whitelist", "hidden_icon")
+                   if app.has(k)]
+        if signals or not app.from_store:
+            app.add("signal_tool", "แอปแต่งหน้าจอ/สุขภาพ/สแกน จากผู้พัฒนาทั่วไป%s — ให้ช่างลองเปิดดูว่ามีโฆษณาเด้งหรือไม่"
+                    % (" ที่มีสัญญาณแอดแวร์" if signals else " ที่ไม่ได้ลงจากสโตร์"),
+                    THRESHOLD_SUSPECT - app.score)
+    elif is_junk_tool(pkg) and not legit_known and app.score < THRESHOLD_SUSPECT:
+        app.add("junk_tool", "แอปเครื่องมือ/PDF/ล้างเครื่อง/บูสต์จากผู้พัฒนาทั่วไป — พบบ่อยว่าเป็นแอดแวร์เด้งโฆษณาในไทย "
+                             "แนะนำให้ช่างเช็กชื่อและถามลูกค้าก่อนลบ",
+                THRESHOLD_SUSPECT - app.score)
+WEBAPK_PREFIXES = ("org.chromium.webapk.",)
+JUNK_TOOL_WORDS = ("pdf", "reader", "docview", "alldoc", "documentreader", "docreader", "junk", "clean", "boost",
+                   "sweep", "broom", "optimiz", "cooler", "trash", "cache", "antivirus", "virus", "batterysaver",
+                   "phonemaster", "qrscan", "barcodescan", "translatescan", "scanhawk", "filehorizon", "filestation", "ramclean", "ramboost", "speedboost", "phoneclean", "convert")
+JUNK_TOOL_SEGMENTS = {"ram", "pdf", "cleaner", "clean", "booster", "junk"}
+OEM_FACTORY_SOFT_REASONS = {"sideload", "hidden_icon", "overlay", "battery_whitelist", "usage_stats",
+                            "full_screen_intent", "install_packages", "notif_listener", "adware_combo",
+                            "restricted_settings", "random_name", "accessibility", "device_admin",
+                            "tool_overreach"}
+
+
+SIGNAL_TH = {"overlay": "แสดงทับแอปอื่น", "full_screen_intent": "เด้งเต็มจอ", "usage_stats": "Usage Access",
+             "install_packages": "ติดตั้งแอปอื่น", "battery_whitelist": "ไม่จำกัดแบต", "hidden_icon": "ซ่อนไอคอน",
+             "notif_listener": "อ่านการแจ้งเตือน"}
+
+
+def is_junk_tool(pkg):
+    """แอปเครื่องมือ/อ่านไฟล์ที่มักถูกใช้บังหน้าแอดแวร์ (PDF, reader, cleaner, booster, junk)"""
+    low = pkg.lower()
+    soft = is_signal_tool(pkg) and not any(w in low for w in ("pdf", "clean", "boost", "junk", "broom", "sweep"))
+    if soft:
+        return False          # วอลเปเปอร์/ธีม/สุขภาพ/สแกน QR — ดูใน signal_tool เฉพาะเมื่อมีสัญญาณแอดแวร์
+    if is_simple_tool(pkg) or any(w in low for w in JUNK_TOOL_WORDS):
+        return True
+    return bool(JUNK_TOOL_SEGMENTS & set(re.split(r"[._\-]", low)))
+
+
+_KNOWN_ADWARE = None
+
+
+def load_known_adware():
+    """รายชื่อแพ็กเกจที่เคยถูกรายงานในแคมเปญแอดแวร์ (ไฟล์ในตัว ไม่ต้องต่อเน็ต)"""
+    global _KNOWN_ADWARE
+    if _KNOWN_ADWARE is None:
+        found = {}
+        try:
+            for line in KNOWN_ADWARE.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                pkg, _, camp = line.partition("\t")
+                found[pkg.strip()] = camp.strip()
+        except OSError:
+            found = {}
+        _KNOWN_ADWARE = found
+    return _KNOWN_ADWARE
+
+
+SIGNAL_ONLY_WORDS = ("wallpaper", "theme", "sticker", "emoji", "launcher", "keyboard", "ringtone",
+                     "step", "pedometer", "water", "diary", "expense", "health", "fitness", "tracker",
+                     )
+
+
+def is_signal_tool(pkg):
+    low = pkg.lower()
+    return any(w in low for w in SIGNAL_ONLY_WORDS)
 
 
 def needs_deep_check(app):
