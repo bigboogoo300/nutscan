@@ -63,6 +63,9 @@ mkdir -p "$R/Lib/site-packages"
 (cd "$R/tcl/tcl8.6/encoding" && rm -f big5.enc gb*.enc euc-*.enc jis*.enc shiftjis.enc ksc5601.enc cp932.enc cp936.enc \
     cp949.enc cp950.enc macJapan.enc)
 
+echo "[3c] ตรวจว่า runtime ที่ตัดแล้วมีโมดูลมาตรฐานครบตามที่โค้ดใช้ (ขาดตัวไหน = build ล้ม)"
+python3 "$HERE/check_bundle.py" "$APP"
+
 echo "[4/5] คอมไพล์ NutScan.exe"
 convert -size 256x256 xc:none -fill '#0b6e4f' -draw 'roundrectangle 8,8 248,248 48,48' \
         -fill white -font DejaVu-Sans-Bold -pointsize 170 -gravity center -annotate +0+6 'N' \

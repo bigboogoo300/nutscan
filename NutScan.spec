@@ -5,6 +5,8 @@ datas = [
     ('assets/nutscan.ico', 'assets'),
     ('assets/nutscan.png', 'assets'),
     ('assets/ioc_seed.yaml', 'assets'),
+    ('assets/known_adware.txt', 'assets'),
+    ('assets/safemode_guides.json', 'assets'),
 ]
 binaries = []
 hiddenimports = collect_submodules('nutscan') + ['PIL._tkinter_finder', 'PIL.ImageTk']
