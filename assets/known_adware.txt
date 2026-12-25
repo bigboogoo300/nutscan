@@ -1,0 +1,480 @@
+# NutScan known adware package list
+# Source: https://stoppopups.app/android-adware-list/ (updated 2026-10-10)
+# Package names published in Vapor (Bitdefender, March 2025) and IconAds (HUMAN Satori, July 2025).
+# Credit: Bitdefender ThreatLabz/Labs (Vapor), HUMAN Satori Threat Intelligence (IconAds), compiled by stoppopups.app.
+# A match means the package name was on a researcher's campaign list, not that every version is adware.
+# Format: package<TAB>campaign
+artistic.wall.magic.background	Vapor + IconAds
+beauty.wallpaper.gallery.app	Vapor + IconAds
+call.blaze.show.callblaze	IconAds
+cardio.heart.rate.log	Vapor
+character.word.lexi.stat	IconAds
+clear.text.ocr.recognize	Vapor + IconAds
+com.Capcap.mamp.totoy	Vapor
+com.Disate.sentttanzc.dbhnmok.ftbbftas	Vapor + IconAds
+com.KCDc.cmkd.sGAB	Vapor
+com.Qezxc.Tdfdz.gddp	Vapor
+com.Redsa.ftrds.zxcv.tger	Vapor
+com.Video.Maker.VideoEditor	Vapor + IconAds
+com.abk.asoj	Vapor
+com.active.wordcount.app	IconAds
+com.addition.storyline	IconAds
+com.afterthought.thirsttime	Vapor
+com.aivou.peyfellti.treffas	Vapor + IconAds
+com.amused.lightup	Vapor + IconAds
+com.animal.codeking	Vapor + IconAds
+com.animal.kitten.selfie	IconAds
+com.ansella.photoeditor.frame	Vapor + IconAds
+com.answer.tome.book	Vapor
+com.antac.spritzy	Vapor + IconAds
+com.aoperifdso.vizwall	IconAds
+com.apparatus.festtrack	Vapor
+com.apples.qrcreator	Vapor + IconAds
+com.artecollage.artes	IconAds
+com.askoknook.wokfowt.fvsgsbm	Vapor + IconAds
+com.at.scribe.sphere	Vapor + IconAds
+com.badge.pencaake	IconAds
+com.badr.dreamstatus	Vapor + IconAds
+com.bbb.eewrew	Vapor
+com.bears.pulsetrack	Vapor + IconAds
+com.beattrack.ccure.sdr	IconAds
+com.beautiful.dayweather	Vapor + IconAds
+com.beautifuland.stunningwall	Vapor + IconAds
+com.bee.beat.oplayer	Vapor
+com.beet.bp.tracker.healthcare	IconAds
+com.befbefsd.syfbfhgggg.ntevboka	Vapor
+com.behavior.wellnessscope	Vapor + IconAds
+com.bfjk.terdpo.passmake	Vapor
+com.bikes.pdfvault	Vapor + IconAds
+com.black.myth.wukong.journal	Vapor + IconAds
+com.blood.pres.xhur	Vapor
+com.bloody.buddy.bp.blood	Vapor + IconAds
+com.bmilog.healthrecorder.bmi	Vapor + IconAds
+com.bnmbvdscc.vgfrtgvttt.asawtart.waterokp	Vapor + IconAds
+com.bookAnswers.Answersmaster	Vapor
+com.bookbag.pencilt.erer	Vapor
+com.boys.vitalflow	Vapor + IconAds
+com.bp.circulation.check.health	Vapor + IconAds
+com.bp.navigator.bloodpressure.application	Vapor + IconAds
+com.bp.vitalsphygmo.healthy	Vapor + IconAds
+com.breadof.whnowit.werdz	Vapor + IconAds
+com.browserzheng.foundernews	Vapor + IconAds
+com.btfdf.Nmfd.Rvsd.sdsa	Vapor
+com.building.tagreader	Vapor + IconAds
+com.buthop.canvasflow	IconAds
+com.bvieopsueiw.lightwiz	IconAds
+com.bysedr.poshk.tutu	Vapor
+com.cachesweep.clean	Vapor + IconAds
+com.camera.photo.editor.effects	IconAds
+com.canlendar.unity.brave	IconAds
+com.cannon.physiqueprofiler	Vapor + IconAds
+com.capture.bp.cardio.blood.health	Vapor
+com.card.pixelparser	Vapor + IconAds
+com.cardiac.pixel.panorama	Vapor + IconAds
+com.care.olsk	Vapor
+com.cargames.passjumpooers	IconAds
+com.carriage.siptrack	IconAds
+com.cartoon.wallpaper.adorable.setup	Vapor + IconAds
+com.cgueisl.colorhue	IconAds
+com.chairs.hydrovibe	Vapor + IconAds
+com.chakok.textbkspird.wsszook	Vapor
+com.changevoice.magicvoice	IconAds
+com.check.syncaiod.heart	IconAds
+com.cherry.h2oflow	IconAds
+com.circlestyle.easybrowser	Vapor + IconAds
+com.cleanpro.device.performance.cleaner	Vapor + IconAds
+com.clear.sound.voice.recorder.management	Vapor + IconAds
+com.clipclipnote.notebook	Vapor
+com.clpclp.trefinder	Vapor
+com.cobweb.torchup	Vapor + IconAds
+com.codeNow.bgrpictotextapp	Vapor + IconAds
+com.codhf.peyf.efo	Vapor
+com.comfort.flashscan	Vapor + IconAds
+com.conamoroll.wallpaper.com	Vapor
+com.covboe.vrsa.log	Vapor
+com.crayon.shapeup	Vapor
+com.cuddleframe.cutewallpaper	Vapor + IconAds
+com.cup.application.whidpers.sips	Vapor + IconAds
+com.dad.mintbmi	IconAds
+com.daojer.cmdcuky	Vapor
+com.defea.scan.eagle	Vapor + IconAds
+com.destinybook.storybook.wistom	Vapor + IconAds
+com.deva.insulineer	Vapor + IconAds
+com.dfcs.erwan.beat	Vapor
+com.dilige.doc	Vapor + IconAds
+com.dinner.lightbringer	Vapor
+com.dinosaurs.bplog	Vapor
+com.dochecklist.remarkthings	Vapor + IconAds
+com.docu.pdftext.flow.draft.piolt	Vapor
+com.docuflow.pdfinsight.pulse.nexus.adept	Vapor + IconAds
+com.donkey.bloodease	IconAds
+com.donkey.healthline	Vapor + IconAds
+com.draft.journal.notebook	IconAds
+com.dragon.scribe.notebook.myth	Vapor
+com.drain.lifelog	Vapor + IconAds
+com.drfq.opmnlight.find	Vapor + IconAds
+com.drink.aqua.tracker	Vapor + IconAds
+com.drinkhealth.water.wink	Vapor
+com.drorowsuaz.water	Vapor
+com.drum.beamblitz	Vapor + IconAds
+com.dsgdddfsdgf.dvsdcs	Vapor
+com.dusahif.coaskjgf	Vapor
+com.dynasty.qrique	Vapor
+com.eareye.armhk.ftt	Vapor
+com.easycircle.online.browser	Vapor + IconAds
+com.easypro.edl	IconAds
+com.eatrg.Rise.Motivate	Vapor
+com.efldi.bdbhe	Vapor + IconAds
+com.eggs.bloodflow	IconAds
+com.eksoecnioo.pranktools	IconAds
+com.eleven.netswift	Vapor + IconAds
+com.emojimaker.enjoyemoji	Vapor
+com.emotionalquotos.fightingwordsbox	Vapor + IconAds
+com.epicwalls.wallpaper.app	Vapor + IconAds
+com.equin.fury.light	Vapor + IconAds
+com.erfedfvgf.azxss.erewd.werfvbs	Vapor + IconAds
+com.everycount.recordexpenses	Vapor
+com.ewqew.mokgfd.cbokp	Vapor
+com.expense.visual.track	Vapor + IconAds
+com.fairies.codecatcher	Vapor + IconAds
+com.fbloader.savemedia	IconAds
+com.feeling.shapetrack	Vapor + IconAds
+com.fftreds.ghgfgdfdk.dtdt.stt	Vapor
+com.filboeri.wallpapervibe	IconAds
+com.filebrowser.easytouser	Vapor
+com.filefetcher.filesavedownloder	Vapor
+com.filtio.papercraft	IconAds
+com.find.myphone.out	Vapor
+com.findyour.phone.fast	Vapor
+com.fitcalc.healthcare.bmi.fitbmi	Vapor + IconAds
+com.fitlife.bmi	IconAds
+com.fiveinarow.nicegame	Vapor
+com.flashlightscanner.creator	Vapor + IconAds
+com.flashmate.lightboom	IconAds
+com.fog.flashseeker	Vapor
+com.framefy.photoart	Vapor + IconAds
+com.framep.beauttool	Vapor
+com.friend.sparkdiary	Vapor + IconAds
+com.gageword.pony	IconAds
+com.gagksf.pwgenerator.pwmanager	IconAds
+com.geese.luminex	IconAds
+com.glove.slimbmi	Vapor + IconAds
+com.gluco.log.blood.health	Vapor + IconAds
+com.gomoku.goforplay	IconAds
+com.grandfather.waterwhiz	Vapor + IconAds
+com.gree.cryyonmyeow.gange	Vapor
+com.ground.mystory	Vapor + IconAds
+com.gulp.minder.andorid.application	Vapor + IconAds
+com.gulp.minder.drink.health	Vapor
+com.gvvfzf.wdsd	Vapor
+com.h2oinsight.healthdrink	IconAds
+com.handset.loctor.findphone	Vapor + IconAds
+com.harmony.drink.health	IconAds
+com.hdh.tewtwe	Vapor
+com.health.pressure.pilot	Vapor + IconAds
+com.health.pressurepilot	Vapor + IconAds
+com.hellomeditation.meditation	IconAds
+com.hidden.apps.disguised.spyware.detector	Vapor + IconAds
+com.hipainpainter.pipienter	Vapor
+com.horn.nitropdf	Vapor + IconAds
+com.hujkr.Gscas.Qrmanager.maker	Vapor
+com.hxghy.zsollg	IconAds
+com.hydra.hub.scribe.h2odrink	Vapor + IconAds
+com.image.frame.construction	Vapor
+com.imageosis.sourcephrame	Vapor + IconAds
+com.industry.perfectbmi	Vapor + IconAds
+com.ingtty.bpnavigator	IconAds
+com.insurance.glucopath	Vapor
+com.ion.code.sentry	Vapor + IconAds
+com.jail.docuease	Vapor + IconAds
+com.jieobile.zenna	IconAds
+com.joebueo.jokelinc	IconAds
+com.jouirlb.emonest	IconAds
+com.jznoh.brs.uirurzm	IconAds
+com.kittens.reflectrite	IconAds
+com.kitty.echopages	Vapor + IconAds
+com.kueirbydisi.lolsbeua	IconAds
+com.ladybug.sumatrapdf	Vapor + IconAds
+com.lance.scan.hawk	Vapor + IconAds
+com.leadlife.knowledge.ark	Vapor
+com.leather.xpdf	IconAds
+com.legac.sipsync	Vapor + IconAds
+com.lemonlog.tool	Vapor
+com.letters.bodyfast	Vapor + IconAds
+com.letters.safetone	IconAds
+com.liable.notenaut	IconAds
+com.liveforbeat.build.op	IconAds
+com.lively.note.book	Vapor
+com.loader.downloader.suitable	Vapor + IconAds
+com.logdrink.water.wave.android	Vapor
+com.lokrrclk.maicahaway.bcash	Vapor + IconAds
+com.luxurious.scan.blitz	Vapor + IconAds
+com.magata.charger	Vapor
+com.magic.scanqr.modify	IconAds
+com.magiccollage.photo	IconAds
+com.magictool.justforfun	IconAds
+com.magnify.sharp.sight	Vapor
+com.masrewidk.arhyypros	IconAds
+com.meiuenn.genxbuos	IconAds
+com.mibyoti.artisan	IconAds
+com.mice.fastpdf	Vapor + IconAds
+com.mine.filemanager.pro	IconAds
+com.mleuflow.bpflow	IconAds
+com.monkey.bodyguide	Vapor + IconAds
+com.moontrack.herbrowser	Vapor + IconAds
+com.moooms.filefusion	IconAds
+com.moreagent.beyour.wonderf	Vapor
+com.morning.alertme	IconAds
+com.mybp.dptrack.apdiary	IconAds
+com.mycollage.photo.edit	IconAds
+com.ndgf.werew	Vapor
+com.needle.pixform	Vapor + IconAds
+com.newandromo.dev921344.app1009517	IconAds
+com.nfuuv.myis	IconAds
+com.nicebrowser.verifyartical	Vapor + IconAds
+com.nmyfun.hpaint	Vapor + IconAds
+com.noneedto.waitbrowser	Vapor + IconAds
+com.note.lively.notebook.android	Vapor
+com.note.log.notebook.text.trek	Vapor
+com.note.nook.nootbook	Vapor + IconAds
+com.notebook.nook.note	IconAds
+com.oasis.drinktracker.healthapp	Vapor + IconAds
+com.obsi.nrej.axle	Vapor
+com.oeredrt.charcha.boardky.ftsasauop	Vapor + IconAds
+com.onetranslator.transme	IconAds
+com.onto.drinksmart	Vapor + IconAds
+com.opinion.backdrops	IconAds
+com.overbite.ink.bender	Vapor + IconAds
+com.partner.bloodhealth	IconAds
+com.pdeoniros.sioepocdq	IconAds
+com.pdf.reader.android	IconAds
+com.pdf.reader.android.pro	IconAds
+com.pdfsaver.filedownload	Vapor + IconAds
+com.penny.wise.mate.track.spend.life	IconAds
+com.pennycharge.accountup	Vapor + IconAds
+com.pennyrecorder.budget	Vapor + IconAds
+com.peso.quicknet	Vapor + IconAds
+com.pets.quickscan	Vapor + IconAds
+com.phobi.lean.life	Vapor + IconAds
+com.phone.notouch.alert	IconAds
+com.phopaper.wallto	Vapor + IconAds
+com.photo.yellowclolor.frame	Vapor + IconAds
+com.photoah.editorebrey	Vapor + IconAds
+com.phrameselect.nextlevel	Vapor + IconAds
+com.physical.index.bmi	Vapor + IconAds
+com.pictureframe.magicdecloration	Vapor + IconAds
+com.player.enjoytime	IconAds
+com.plixorand.box	IconAds
+com.plusrecord.bp.recorder	Vapor + IconAds
+com.ponder.notebook.remindbook	Vapor + IconAds
+com.pophnbn.gfghghaa.libprrrty	Vapor
+com.potato.journeyquill	Vapor + IconAds
+com.powder.shapesensei	Vapor + IconAds
+com.press.watch.bloodpressure	Vapor + IconAds
+com.pressurepoint.bloodpressure.android	Vapor + IconAds
+com.prison.grimace	Vapor
+com.privatenumber.textphotos.calculator	Vapor + IconAds
+com.prodigy.aurora.lume	Vapor + IconAds
+com.prose.inkslinger	Vapor + IconAds
+com.pulse.journalapp.bpussre	Vapor + IconAds
+com.putt.qrhunter	Vapor
+com.qcueosknye.gstercue	IconAds
+com.qewqwer.fdsasdsas.zswsdedeoko.jnm	Vapor + IconAds
+com.qieoppueo.flashx	IconAds
+com.qqwdii.iiooaa	IconAds
+com.qrfgsd.hjk.fusion	Vapor + IconAds
+com.qritranslate.scanertext	Vapor
+com.qrmaker.andscaner	IconAds
+com.qrscan.texttranslate	Vapor
+com.qrscaners.barcodesq	IconAds
+com.quarter.pdfpro	Vapor + IconAds
+com.quench.goal.drink	IconAds
+com.quick.scan.easy.mate.link	IconAds
+com.quickmark.qrscanmachine	Vapor + IconAds
+com.quill.drinkwell	IconAds
+com.qusad.queszh.prpcipcunm.rews	Vapor
+com.rabbit.glucosediary	Vapor
+com.raisetgb.ptdowngrw.uplod.crcra	Vapor + IconAds
+com.rake.bodyscale	Vapor + IconAds
+com.rate.massmbmi	Vapor + IconAds
+com.religious.datesour.or	IconAds
+com.righttota.zybrowser	IconAds
+com.ring.find.phone.tool	Vapor + IconAds
+com.riptide.torch	Vapor + IconAds
+com.robbfuelsi.soulink	IconAds
+com.robust.drink	Vapor + IconAds
+com.rtbokk.answer.follow	IconAds
+com.rtbosuro.moodscape	IconAds
+com.sanit.notekeeper.master	Vapor + IconAds
+com.saveall.fbloader.downloader	Vapor + IconAds
+com.scannertranslate.useful.nloader	Vapor + IconAds
+com.schdck.ctct.bid	Vapor + IconAds
+com.school.paintflow	Vapor + IconAds
+com.scubam.notes	Vapor + IconAds
+com.servant.puresip	Vapor + IconAds
+com.sfghp.bwg.jbzxt	IconAds
+com.shape.flipbook	Vapor + IconAds
+com.shioeldbbdur.everwall	IconAds
+com.shock.glowup	Vapor + IconAds
+com.sigture.femplce.cell.cdcd	Vapor
+com.sip.psa	Vapor
+com.siuheucdef.pdflink	IconAds
+com.skii.dlf	Vapor
+com.slabsieueo.stkeoklis	IconAds
+com.slave.qrverse	IconAds
+com.sleephelper.cleansleep	IconAds
+com.slingrace.turbodrift	IconAds
+com.slobb.page.pilot	Vapor + IconAds
+com.snail.vitaltrace	Vapor + IconAds
+com.snake.aquar	IconAds
+com.snap.visionmate.app	Vapor
+com.sneeze.soulscroll	IconAds
+com.snorkel.hydro.habit	Vapor + IconAds
+com.soulinnerpages.soulpage	IconAds
+com.soulpages.wanderanswer	Vapor + IconAds
+com.spectrum.note.book	Vapor + IconAds
+com.spectrum.notebook.dairy.book	Vapor
+com.spiders.turbopdf	Vapor + IconAds
+com.splashismail.gamefruitss	IconAds
+com.starce.pulsemap	Vapor + IconAds
+com.steel.glucopal	IconAds
+com.stick.quenchlog	Vapor + IconAds
+com.strengthgame.nice	IconAds
+com.stride.despise	Vapor
+com.stridecounter.stepcalculation	Vapor + IconAds
+com.sugar.scanmaster	Vapor + IconAds
+com.suieparak.soimprank	IconAds
+com.sullen.glide.text	Vapor + IconAds
+com.sunoeuyc.nebuduir	IconAds
+com.suosderam.drapeisoe	IconAds
+com.support.codeblitz	Vapor
+com.swift.glide.stream.pilot	Vapor + IconAds
+com.syncheart.pulsemight	Vapor
+com.systolic.scribe.bloodpressure	Vapor
+com.tartar.light.lead	Vapor + IconAds
+com.taste.scanhub	Vapor + IconAds
+com.tendency.waterlog	Vapor + IconAds
+com.tera.provid.iplayer	IconAds
+com.territory.blink	Vapor
+com.text.word.lexicount	Vapor + IconAds
+com.textdocusheet.pdfreader	Vapor
+com.thirst.quest.drink	Vapor
+com.thirstquest.drink.health	Vapor + IconAds
+com.tieolgogu.tensinongo	IconAds
+com.tin.qrhunt	IconAds
+com.tkdodownloader.onlyfacebook	Vapor
+com.tkidbgo.snapwall	IconAds
+com.todaynote.everydaynote	Vapor
+com.todogalaxy.list	Vapor + IconAds
+com.toerildvccp.paprify	IconAds
+com.tomatoes.qrafter	Vapor + IconAds
+com.tome.answer.book.forandroid	Vapor + IconAds
+com.toneileo.walluxe	IconAds
+com.toolsquik.schetchwat	Vapor + IconAds
+com.trandsz.gfdweee.tagtag.discsion	Vapor + IconAds
+com.trashbuster.cleanhyper	Vapor + IconAds
+com.tree.year	Vapor
+com.trewreeew.kjhgfpppp.ftghbgfdsa.fdsa	Vapor + IconAds
+com.trtytrrty.tyhbhn.qwewqdfs.gtgthgrt.uert	Vapor + IconAds
+com.truck.xscan	Vapor + IconAds
+com.trucks.heartlog	IconAds
+com.trucks.paintplay	IconAds
+com.turan.antitheft.note	Vapor
+com.turn.festsearch	IconAds
+com.tvbdueodoe.moodbloom	IconAds
+com.twinkle.note.halfwaytool	Vapor + IconAds
+com.ufuopo.magic.frame	Vapor + IconAds
+com.uieodlckeu.sketch	IconAds
+com.ulikerecoder.swifttrack.tmsv	Vapor
+com.underwatybop.ffdftakepiece.drik	Vapor
+com.untang.cardio.care	Vapor + IconAds
+com.utfgop.Sagyuh.noteBokk.welkwe	Vapor
+com.uwpvhin.him	IconAds
+com.uylm.goatm	Vapor
+com.vcdfcx.vbghgfgy.tygdasz.daydu	Vapor
+com.vedioscene.cutmaker	Vapor + IconAds
+com.videoplayer.playforme	IconAds
+com.vmraqcu.pld	Vapor
+com.voiceassistant.myhelper	IconAds
+com.volleyball.sipsmart	Vapor + IconAds
+com.voyage.glowon	IconAds
+com.vughgnnfg.fdfdgsfgfs.edxssx.adsdfjk	Vapor
+com.vvkdio.sout.boxo	Vapor
+com.wallart.craft.fusion.canvas	Vapor + IconAds
+com.wallcanvas.app.paper	IconAds
+com.wallpapersave.beautifulscene	Vapor + IconAds
+com.water.note.mate.fresh.leaf	Vapor + IconAds
+com.wave.frink.wavelog.sagerak	Vapor
+com.wave.watcher.health.recorder	Vapor + IconAds
+com.wetmeter.recorder.drink.water.health	Vapor + IconAds
+com.wheel.choice.selector	IconAds
+com.whimsywriter.dailynote	Vapor
+com.wilderness.hydr8	Vapor + IconAds
+com.wisdom.life.answer.book	Vapor + IconAds
+com.word.forwardcount.text	IconAds
+com.wrdup.noterecord.upnote	Vapor
+com.writer.drinkup	Vapor + IconAds
+com.writer.dripdropduo	Vapor + IconAds
+com.wsesas.fgfctre.opomna	Vapor + IconAds
+com.wwjnw.lbrhvt	IconAds
+com.xasasaf.cdsv	Vapor
+com.xiopoos.pulsepath	IconAds
+com.xxdffvc.Fcszrt.okasnm	Vapor
+com.year.fluidfocus	Vapor + IconAds
+com.yeohudifn.wsashi	IconAds
+com.yioiitor.driply	IconAds
+com.zczcf.gygyu.ffdd.ruer	Vapor
+com.zoo.frarefew.mkey	Vapor
+com.zoofv.Gwsa.quote	Vapor
+connection.wifi.link.app	Vapor + IconAds
+convenient.text.count.textcount	Vapor
+date.time.span.comput	Vapor
+datetime.calculate.time.wise	Vapor + IconAds
+display.artistic.walls.paper	IconAds
+edge.lighting.lumiborder.app	IconAds
+egg.spin.rotation.rise	IconAds
+faith.dates.festival.app	Vapor + IconAds
+faithful.holidays.finder.app	Vapor
+filehive.junk.cleaner.app	Vapor + IconAds
+generate.bliss.note.blissnote	Vapor + IconAds
+health.care.heart.entry	Vapor + IconAds
+iplayer.and.new.com	IconAds
+junk.clean.file.purge	Vapor
+offline.wall.art.paper	Vapor
+poaed.virtual.entity.tavbu	Vapor + IconAds
+press.tracker.record.app	Vapor + IconAds
+prolimatofa.egg.spiral.dash	Vapor + IconAds
+pure.scenery.wall.scape	IconAds
+qrcode.ease.identify.app	Vapor
+qrocr.code.scan.ease	Vapor + IconAds
+qrocr.decodehub.recognize.app	IconAds
+quick.qrqr.code.scan	Vapor + IconAds
+religion.divine.calendar.app	Vapor
+religious.celebration.guide.app	Vapor + IconAds
+ring.flare.callershow.com	IconAds
+ring.glow.call.style.tone	IconAds
+ring.reveal.style.app	IconAds
+roshag.chat.enhance.iushx	Vapor + IconAds
+ryouab.pixlayer.wallpaper.giestc	Vapor + IconAds
+shine.ring.style.app	IconAds
+text.score.count.helper	Vapor + IconAds
+text.word.quantify.count	Vapor + IconAds
+time.tracker.calculate.com	IconAds
+tsaid.stealth.apps.finder	Vapor + IconAds
+twisty.egg.race.run	Vapor + IconAds
+ugiso.spiritual.days.yeisf	Vapor + IconAds
+vgssea.code.capture.deoig	Vapor
+virtual.nexus.aichat.app	Vapor
+vision.scan.ocrqr.quickly	Vapor + IconAds
+vital.pulse.heart.health.keeper	IconAds
+vshuay.ring.show.case.tuaox	IconAds
+wall.paper.palette.paperpalette	Vapor + IconAds
+wallpaper.pixel.stacker.app	Vapor
+wallpaper.wall.scape.app	Vapor
+yaiss.date.master.suiue	Vapor + IconAds
+ygsap.electro.magnetic.field.scanner	Vapor + IconAds
+ygvas.scanqr.master.udybc	Vapor + IconAds
+# Zscaler ThreatLabz: fake PDF/document reader droppers delivering Anatsa (TeaBot), 2026
+com.railforge.footplate.documentreader_pdfviewer	Anatsa dropper (Zscaler ThreatLabz, Oct 2026)
+com.westhorizont.appsforge.filehorizon_explorereaddocuments	Anatsa dropper (Zscaler ThreatLabz, Jun 2026)
+com.groundstation.informationcontrol.filestation_browsefiles_readdocs	Anatsa dropper (Zscaler ThreatLabz, Apr 2026)

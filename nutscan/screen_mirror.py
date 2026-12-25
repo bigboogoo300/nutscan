@@ -38,7 +38,7 @@ MAX_VIEW_W = 360
 MAX_VIEW_H = 720
 EMBED_VIEW_W = 220
 EMBED_VIEW_H = 430
-MIRROR_COL_W = 268
+MIRROR_COL_W = 330
 MIRROR_COL_HIDDEN = 78
 PLACEHOLDER_TEXT = "เสียบสาย USB หรือเชื่อมต่อ Wi-Fi\nแล้วหน้าจอมือถือจะขึ้นที่นี่เอง\nไม่ต้องกดปุ่มเพิ่ม"
 
@@ -474,23 +474,24 @@ class LiveScreenPane:
                  font=("TkDefaultFont", 11, "bold")).pack(side="left")
         self.fps_var = tk.StringVar(value="—")
         tk.Label(head, textvariable=self.fps_var, bg=self.bg, fg=self.muted).pack(side="left", padx=6)
-        self.hide_btn = ttk.Button(head, text="ซ่อน", width=6, command=self.toggle_hidden)
+        self.hide_btn = ttk.Button(head, text="ซ่อน", style="Mirror.TButton", command=self.toggle_hidden)
         self.hide_btn.pack(side="right")
         if compact:
-            ttk.Button(head, text="ขยายจอ", width=8, command=self.pop_out).pack(side="right", padx=(0, 4))
+            self.expand_btn = ttk.Button(head, text="ขยาย", style="Mirror.TButton", command=self.pop_out)
+            self.expand_btn.pack(side="right", padx=(0, 4))
 
         self.body = tk.Frame(self.frame, bg=self.bg)
         self.body.pack(fill="both", expand=True)
         bar = ttk.Frame(self.body)
         bar.pack(fill="x", padx=6, pady=(0, 2))
-        self.pause_btn = ttk.Button(bar, text="พัก", width=6, command=self.toggle_pause)
+        self.pause_btn = ttk.Button(bar, text="พัก", style="Mirror.TButton", command=self.toggle_pause)
         self.pause_btn.pack(side="left")
         self.rate_var = tk.StringVar(value="ปกติ")
         rate = ttk.Combobox(bar, textvariable=self.rate_var, state="readonly", width=7,
                             values=[name for name, _sec in INTERVALS])
         rate.pack(side="left", padx=4)
         rate.bind("<<ComboboxSelected>>", self._on_rate)
-        ttk.Button(bar, text="บันทึกภาพ", width=9, command=self.save_snapshot).pack(side="left")
+        ttk.Button(bar, text="บันทึกภาพ", style="Mirror.TButton", command=self.save_snapshot).pack(side="left")
         self.scrcpy_btn = ttk.Button(bar, text="scrcpy", width=7, command=self.open_scrcpy)
 
         ctl = ttk.Frame(self.body)
@@ -607,6 +608,21 @@ class LiveScreenPane:
         elif self.scrcpy_btn.winfo_ismapped():
             self.scrcpy_btn.pack_forget()
 
+    def _canvas_message(self, text):
+        """เขียนข้อความบอกสาเหตุลงบนจอสด แทนการปล่อยเป็นสีเทาเข้มเปล่า ๆ"""
+        if self._image_id is not None:
+            self.canvas.delete(self._image_id)
+            self._image_id = None
+        self._photo = None
+        for item in self._placeholder:
+            self.canvas.delete(item)
+        self._placeholder = []
+        self.canvas.update_idletasks()
+        w = max(self.canvas.winfo_width(), self.view_box[0])
+        h = max(self.canvas.winfo_height(), self.view_box[1])
+        self._placeholder = [self.canvas.create_text(w // 2, h // 2, text=text, fill=self.bezel_fg,
+                                                     width=max(80, w - 30), justify="center")]
+
     def show_placeholder(self, text=None):
         self._png = b""
         self._phone = (0, 0)
@@ -704,8 +720,9 @@ class LiveScreenPane:
         factor = subsample_factor(shot.width, shot.height, box_w, box_h)
         try:
             photo = make_photo(shot.png, factor, self._tk.PhotoImage, box=(box_w, box_h))
-        except self._tk.TclError as e:
+        except Exception as e:  # noqa: BLE001 — ห้ามปล่อยให้จอมืดเงียบ ๆ โดยไม่บอกสาเหตุ
             self.status_var.set("แสดงภาพไม่ได้: %s" % e)
+            self._canvas_message("แสดงภาพหน้าจอไม่ได้\n%s\nลองกด 'บันทึกภาพ' หรือเปิดใหม่" % e)
             return
         for item in self._placeholder:
             self.canvas.delete(item)
@@ -732,6 +749,14 @@ class LiveScreenPane:
         extra = (" — " + shot.message) if shot.message else ""
         self.status_var.set("%s · %d×%d · หน่วง %d ms%s" % (
             self.device_label or self.session.serial, shot.width, shot.height, shot.latency_ms, extra))
+        for item in getattr(self, "_blank_items", []):
+            self.canvas.delete(item)
+        self._blank_items = []
+        if shot.message:
+            # จอดำ/ถูกแอปธนาคารบัง (FLAG_SECURE) — บอกบนภาพเลย ไม่ให้เห็นแค่จอเทาเข้ม
+            self._blank_items = [self.canvas.create_text(ox + self._view[0] // 2, oy + self._view[1] // 2,
+                                                         text=shot.message, fill="#f8fafc", justify="center",
+                                                         width=max(80, self._view[0] - 24))]
 
     def on_click(self, event):
         if not self.control_var.get() or not self._phone[0]:
